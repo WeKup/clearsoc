@@ -72,7 +72,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     },
     ref,
   ) => {
-    const interactive = !disabled && !loading;
+    // Le primary n'a aucun scale (ni hover ni tap) ; le feedback de tap est réservé aux autres variantes.
+    const interactive = !disabled && !loading && variant !== "primary" && variant != null;
 
     // Pas d'attribut disabled pendant le chargement (le bouton reste lisible et focusable),
     // donc on neutralise le clic nous-mêmes.
