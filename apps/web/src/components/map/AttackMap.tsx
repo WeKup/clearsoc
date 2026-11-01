@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { SEVERITY_RANK } from "@/lib/severity";
 import {
@@ -45,6 +45,11 @@ export function AttackMap() {
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [activeIds, setActiveIds] = useState<string[]>([]);
   const [paused, setPaused] = useState(false);
+
+  // prefers-reduced-motion : on démarre en pause, mais l'utilisateur peut relancer l'animation.
+  useEffect(() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPaused(true);
+  }, []);
 
   const attacks = useMemo(() => {
     const since = new Date(DEMO_NOW).getTime() - PERIOD_HOURS[period] * 3_600_000;

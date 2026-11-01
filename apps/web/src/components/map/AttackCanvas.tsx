@@ -16,7 +16,7 @@ interface AttackCanvasProps {
   highlightedId: string | null;
   /** Appelé quand l'ensemble des attaques en cours d'animation change (pour animer le panneau). */
   onActiveChange?: (ids: string[]) => void;
-  /** Animation en pause : même rendu statique que prefers-reduced-motion. */
+  /** Animation en pause : rendu statique (par défaut si prefers-reduced-motion). */
   paused?: boolean;
 }
 
@@ -24,18 +24,6 @@ interface Scene {
   width: number;
   height: number;
   projection: GeoProjection;
-}
-
-function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    setReduced(query.matches);
-    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
 }
 
 /** Résolution du canvas : on plafonne à 2x, au-delà le coût ne se voit pas. */
@@ -62,8 +50,8 @@ export function AttackCanvas({ attacks, highlightedId, onActiveChange, paused = 
   const dotsRef = useRef<HTMLCanvasElement>(null);
   const attacksRef = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
-  const prefersReduced = usePrefersReducedMotion();
-  const reduced = prefersReduced || paused;
+  // prefers-reduced-motion est géré par le parent (pause par défaut, réactivable par l'utilisateur).
+  const reduced = paused;
 
   // Valeurs lues par la boucle d'animation sans la relancer.
   const arcs = useMemo(() => (scene ? buildArcs(attacks, scene.projection) : []), [scene, attacks]);
