@@ -5,7 +5,8 @@ import { ALL_NAV_ITEMS } from "@/lib/nav";
 export const dynamicParams = false;
 
 export function generateStaticParams() {
-  return ALL_NAV_ITEMS.filter((i) => i.href !== "/").map((i) => ({
+  // Uniquement les écrans sans page dédiée : sinon le placeholder écraserait /incidents, /sources, /map.
+  return ALL_NAV_ITEMS.filter((i) => i.placeholder).map((i) => ({
     section: i.href.slice(1),
   }));
 }

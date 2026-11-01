@@ -5,7 +5,6 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc } from "@/lib/format";
 import { SEVERITY_HEX, type Severity } from "@/lib/severity";
-import { useEntrance } from "@/components/EntranceProvider";
 import { cardHover, cardRestStyle, listItem } from "@/utils/motion";
 import { ServiceLogo, type Service, SERVICE_NAME } from "@/components/atoms/ServiceLogo";
 import { SeverityBadge } from "./SeverityBadge";
@@ -43,7 +42,6 @@ const ACCENT: Partial<Record<Severity, string>> = {
 
 /** Ligne de feed façon Linear. Le titre est un lien étiré sur toute la carte. */
 export function IncidentCard({ incident, href, index = 0, position, total }: IncidentCardProps) {
-  const entrance = useEntrance();
   const { id, severity, title, detectedAt, source, cve, ip } = incident;
   const titleId = `incident-${id}-title`;
   const accentColor = ACCENT[severity] ? SEVERITY_HEX[severity] : undefined;
@@ -58,7 +56,7 @@ export function IncidentCard({ incident, href, index = 0, position, total }: Inc
       aria-labelledby={titleId}
       aria-posinset={position}
       aria-setsize={total}
-      {...(entrance ? listItem(index) : { initial: false as const })}
+      {...listItem(index)}
       {...hover}
       style={cardRestStyle}
       className={cn(

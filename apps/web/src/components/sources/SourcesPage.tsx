@@ -2,20 +2,11 @@
 
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { EntranceProvider } from "@/components/EntranceProvider";
 import { Button } from "@/components/atoms/Button";
 import { SourceCard, type Source } from "@/components/molecules/SourceCard";
 import { AddSourceModal } from "./AddSourceModal";
 
 export function SourcesPage({ initialSources }: { initialSources: Source[] }) {
-  return (
-    <EntranceProvider pageKey="sources">
-      <SourcesContent initialSources={initialSources} />
-    </EntranceProvider>
-  );
-}
-
-function SourcesContent({ initialSources }: { initialSources: Source[] }) {
   // État local (démo) : l'ajout d'une source n'est pas persisté.
   const [sources, setSources] = useState(initialSources);
   const [modalOpen, setModalOpen] = useState(false);
@@ -33,12 +24,8 @@ function SourcesContent({ initialSources }: { initialSources: Source[] }) {
       <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {sources.map((source, i) => (
           <li key={source.id} className="flex flex-col [&>article]:flex-1">
-            {/* Une source ajoutée apparaît tout de suite (fondu, sans délai de stagger). */}
-            <SourceCard
-              source={source}
-              index={initialIds.has(source.id) ? i : 0}
-              enter={initialIds.has(source.id) ? undefined : true}
-            />
+            {/* Une source ajoutée apparaît tout de suite (pas de délai de stagger). */}
+            <SourceCard source={source} index={initialIds.has(source.id) ? i : 0} />
           </li>
         ))}
       </ul>

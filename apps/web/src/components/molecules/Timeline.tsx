@@ -5,7 +5,6 @@ import { cn } from "@/lib/cn";
 import { formatTimeUtc } from "@/lib/format";
 import type { TimelineEvent } from "@/lib/demo/incident-4821";
 import { ServiceLogo, SERVICE_NAME } from "@/components/atoms/ServiceLogo";
-import { useEntrance } from "@/components/EntranceProvider";
 import { listItem } from "@/utils/motion";
 
 interface TimelineProps {
@@ -19,7 +18,6 @@ interface TimelineProps {
  * coloré (sévérité critique) ; les autres sont neutres.
  */
 export function Timeline({ events, startIndex = 0 }: TimelineProps) {
-  const entrance = useEntrance();
   return (
     <section aria-labelledby="timeline-title">
       <h2 id="timeline-title" className="mb-4 text-subtitle font-semibold text-fg">
@@ -33,7 +31,7 @@ export function Timeline({ events, startIndex = 0 }: TimelineProps) {
         {events.map((event, i) => (
           <motion.li
             key={event.id}
-            {...(entrance ? listItem(startIndex + i) : { initial: false as const })}
+            {...listItem(startIndex + i)}
             className="relative pl-8"
           >
             <span

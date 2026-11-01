@@ -3,7 +3,6 @@
 import { motion } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc } from "@/lib/format";
-import { useEntrance } from "@/components/EntranceProvider";
 import { cardHover, cardRestStyle, listItem } from "@/utils/motion";
 import { Badge } from "@/components/atoms/Badge";
 import { ServiceLogo, type Service } from "@/components/atoms/ServiceLogo";
@@ -27,8 +26,6 @@ interface SourceCardProps {
   source: Source;
   /** Rang dans la grille : pilote le délai d'entrée (listItem). */
   index?: number;
-  /** Force l'animation d'entrée (card ajoutée après le chargement de la page). */
-  enter?: boolean;
   /** Si fourni, la card entière est un lien (et réagit au survol). */
   href?: string;
 }
@@ -39,16 +36,14 @@ const STATUS_TINT: Partial<Record<DotStatus, string>> = {
   error: "bg-tint-error",
 };
 
-export function SourceCard({ source, index = 0, enter, href }: SourceCardProps) {
-  const pageEntrance = useEntrance();
-  const entrance = enter ?? pageEntrance;
+export function SourceCard({ source, index = 0, href }: SourceCardProps) {
   const { id, service, name, account, status, lastSyncAt, error } = source;
   const titleId = `source-${id}-title`;
 
   return (
     <motion.article
       aria-labelledby={titleId}
-      {...(entrance ? listItem(index) : { initial: false as const })}
+      {...listItem(index)}
       {...(href ? cardHover : {})}
       style={href ? cardRestStyle : undefined}
       className={cn(

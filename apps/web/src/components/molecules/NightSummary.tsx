@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { motion, useReducedMotion } from "framer-motion";
 import { ChevronRight, Check } from "lucide-react";
-import { useEntrance } from "@/components/EntranceProvider";
 import { Badge } from "@/components/atoms/Badge";
 import { cn } from "@/lib/cn";
 import {
@@ -37,7 +36,6 @@ const ROW =
  */
 export function NightSummary({ period, critical, warning, safeSources, href }: NightSummaryProps) {
   const reduced = useReducedMotion();
-  const entrance = useEntrance();
   const item = reduced ? staggerItemReduced : staggerItem;
   const calm = critical === 0 && warning === 0;
 
@@ -55,7 +53,7 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
 
       {calm ? (
         <motion.p
-          {...(entrance ? (reduced ? scaleInReduced : scaleIn) : { initial: false as const })}
+          {...(reduced ? scaleInReduced : scaleIn)}
           className={cn(ROW, "mt-4 bg-severity-safe/[0.08] text-severity-safe")}
         >
           Nuit calme
@@ -63,10 +61,7 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
         </motion.p>
       ) : (
         // 80 ms entre les lignes ; la ligne critique, en premier dans le DOM, apparaît en premier.
-        <motion.ul
-          {...staggerContainerAt(0.08, 0.1)}
-          initial={entrance ? "hidden" : false}
-          className="mt-4 flex flex-col gap-2">
+        <motion.ul {...staggerContainerAt(0.08, 0.1)} className="mt-4 flex flex-col gap-2">
           {critical > 0 ? (
             <motion.li variants={item.variants}>
               <Link

@@ -5,7 +5,6 @@ import { motion } from "framer-motion";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { sparklinePath } from "@/lib/sparkline";
-import { useEntrance } from "@/components/EntranceProvider";
 import { listItem } from "@/utils/motion";
 
 type Direction = "up" | "down" | "flat";
@@ -58,12 +57,11 @@ export function MetricCard({
   index = 0,
   className,
 }: MetricCardProps) {
-  const entrance = useEntrance();
   const TrendIcon = trend ? TREND_ICON[trend.direction] : null;
 
   return (
     <motion.div
-      {...(entrance ? listItem(index) : { initial: false as const })}
+      {...listItem(index)}
       className={cn(
         // Sous-grille : la card couvre 3 rangées du parent (label / chiffre / tendance), partagées
         // avec ses voisines, donc mêmes hauteurs et mêmes lignes de base.
