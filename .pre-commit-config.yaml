@@ -1,0 +1,41 @@
+# Contrôles lancés à chaque commit (installés par `uv run pre-commit install`).
+# Tout lancer à la main : `uv run pre-commit run --all-files`.
+repos:
+  # Scan de secrets : bloque le commit si un secret est détecté dans les fichiers indexés.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-toml
+      - id: check-yaml
+
+  # Le lockfile Python doit toujours correspondre aux pyproject.toml.
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.13.6
+    hooks:
+      - id: uv-lock
+
+  # Python uniquement : le front n'est ni reformaté ni linté ici (voir `npm run lint`).
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.3
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy (strict)
+        entry: uv run --frozen mypy
+        language: system
+        types: [python]
+        pass_filenames: false

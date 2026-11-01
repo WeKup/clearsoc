@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import { drawer, drawerReduced, overlayFade } from "@/utils/motion";
 import { SidebarContent } from "./SidebarContent";
 
@@ -16,7 +17,7 @@ interface SidebarProps {
 
 /** Desktop : fixe, 240px. Mobile : drawer avec backdrop flouté. */
 export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const panelRef = useRef<HTMLDivElement>(null);
 
   // Drawer modal : le focus entre dans le panneau, y reste (Tab / Maj+Tab bouclent) et

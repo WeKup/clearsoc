@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { SEVERITY_RANK } from "@/lib/severity";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import {
   attacks as allAttacks,
   DEMO_NOW,
@@ -36,7 +37,6 @@ const SEVERITIES: FilterOption<SeverityFilter>[] = [
   { value: "critical", label: "Critique" },
   { value: "warning", label: "Attention" },
 ];
-
 /** Pleine hauteur sous le header, sans scroll de page : filtres, carte, panneau latéral. */
 export function AttackMap() {
   const [period, setPeriod] = useState<Period>("7d");
@@ -44,12 +44,10 @@ export function AttackMap() {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [activeIds, setActiveIds] = useState<string[]>([]);
-  const [paused, setPaused] = useState(false);
-
   // prefers-reduced-motion : on démarre en pause, mais l'utilisateur peut relancer l'animation.
-  useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) setPaused(true);
-  }, []);
+  const reducedMotion = usePrefersReducedMotion();
+  const [pausedByUser, setPausedByUser] = useState<boolean | null>(null);
+  const paused = pausedByUser ?? reducedMotion;
 
   const attacks = useMemo(() => {
     const since = new Date(DEMO_NOW).getTime() - PERIOD_HOURS[period] * 3_600_000;
@@ -83,7 +81,7 @@ export function AttackMap() {
         {/* WCAG 2.2.2 : une animation qui dure plus de 5 s doit pouvoir être mise en pause. */}
         <button
           type="button"
-          onClick={() => setPaused((p) => !p)}
+          onClick={() => setPausedByUser(!paused)}
           className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-control px-2.5 py-1 text-body-sm font-medium text-fg-secondary transition-[color,background-color,transform] duration-micro ease-out hover:bg-white/[0.03] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50 active:scale-[0.98]"
         >
           {paused ? (

@@ -1,11 +1,12 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { AiSummary } from "@/components/molecules/AiSummary";
 import { Playbook } from "@/components/molecules/Playbook";
 import { ReasoningCard } from "@/components/molecules/ReasoningCard";
 import { Timeline } from "@/components/molecules/Timeline";
 import type { IncidentDetailData } from "@/lib/demo/incidents";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 import { IncidentHeader } from "./IncidentHeader";
 
@@ -15,7 +16,7 @@ import { IncidentHeader } from "./IncidentHeader";
  * Apparition : header → résumé → (timeline en listItem) → colonne droite.
  */
 export function IncidentDetail({ data }: { data: IncidentDetailData }) {
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
 
   return (

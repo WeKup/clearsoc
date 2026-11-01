@@ -1,0 +1,19 @@
+[project]
+name = "clearsoc-connectors"
+version = "0.1.0"
+description = "ClearSOC — connecteurs de sources (socle, webhook, GitHub, AWS) et ingestion"
+requires-python = ">=3.12,<3.13"
+dependencies = ["clearsoc-shared", "clearsoc-db", "clearsoc-queue"]
+
+[tool.uv.sources]
+clearsoc-shared = { workspace = true }
+clearsoc-db = { workspace = true }
+clearsoc-queue = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "clearsoc_connectors"
+module-root = ""

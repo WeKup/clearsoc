@@ -87,6 +87,25 @@ Vérifié dans la documentation officielle GitHub :
 - **`AGENTS.md`** : `next dev` le génère par défaut. Décision : `agentRules: false` dans `next.config.mjs` (option documentée dans `node_modules/next/dist/docs/…/agentRules.md`, ajoutée en 16.3). Vérifié : au lancement, `next dev` affiche « Removed agent rules from AGENTS.md because `agentRules` is disabled » et ne recrée pas le fichier.
 - **ESLint** : `apps/web/eslint.config.mjs` référence `eslint-config-next`, qui n'est pas installé. Décision : l'installer en 2.2 avec la config officielle (core-web-vitals + TypeScript), et un script `lint` = `eslint .` (`next lint` n'existe plus en v16). On ne corrige que les erreurs, et on liste les avertissements.
 
+## Étape 2.2 — Constats (2026-11-01)
+
+- **Workspace uv** : racine virtuelle `clearsoc` + 6 membres (`packages/{shared,db,queue,connectors}`, `apps/{api,agents}`), build `uv_build`, Python 3.12 (`.python-version`), un seul `uv.lock`. Dépendances d'exécution ajoutées pour l'instant : `asyncpg` (db) et `redis` (queue). Les autres arriveront avec le code qui les utilise.
+- **Tests** : pytest en mode `importlib`, `--strict-markers`, `filterwarnings = error` (toute dépréciation fait échouer, ce qui a déjà servi : testcontainers 4.15 a déplacé ses modules vers `testcontainers.community.*`). Marqueurs `docker`, `timing`, `live_github`, `live_aws`. Les trois derniers sont exclus par défaut. Les tests `docker` **échouent** (et ne sont pas ignorés) si Docker ne tourne pas.
+- **Ruff** : règles de sécurité `S` (bandit) et `BLE` (except trop large) activées.
+- **gitleaks** : les règles par défaut suffisent. Aucune exception : la clé d'exemple AWS du front et le mot de passe des conteneurs de test ne déclenchent rien. Historique complet scanné : 33 commits, aucune fuite.
+- **pre-commit** : gitleaks, détection de clé privée, fichiers > 512 Ko, conflits, TOML/YAML, `uv-lock`, ruff (check + format), mypy strict. Hook installé dans `.git/hooks`. Pas de hooks d'espaces ou de fin de fichier : ils reformateraient le front.
+- **`uv` dans le PATH** : nécessaire au hook mypy lors d'un `git commit`. uv est installé dans `%APPDATA%\Python\Python313\Scripts`, qui n'est pas dans le PATH. **Action de Maxime** (non faite automatiquement).
+- **ESLint (front)** : ESLint **9** (branche de maintenance 9.39.x) et non 10, car `eslint-plugin-react`, `jsx-a11y` et `import` (dépendances de `eslint-config-next` 16.4.3) ne déclarent pas ESLint 10. Script `lint` = `eslint .`.
+  - 3 erreurs, toutes `react-hooks/set-state-in-effect`, corrigées sans changement de rendu : `CommandPalette` (remise à zéro à l'ouverture pendant le rendu, sélection remise en tête dans `onChange`) et `AttackMap` (pause par défaut lue via `useSyncExternalStore` sur `prefers-reduced-motion`, choix de l'utilisateur prioritaire). 0 avertissement.
+  - Vérifié : 37/37 captures identiques, console propre, et 4 nouveaux tests de comportement (`e2e/visual/behavior.spec.ts`).
+- **npm audit (front)** : 1 vulnérabilité **modérée** (`minimatch` < 11.0.1, ReDoS), uniquement via ESLint, donc un outil de développement jamais livré. `npm audit --omit=dev` → 0. Le correctif proposé par npm casse ESLint, et forcer minimatch 11 casserait l'API utilisée par ESLint 9. Acceptée, sous le seuil `high` de la commande d'audit. À revoir quand `eslint-config-next` supportera ESLint 10.
+- **Erreur d'hydratation avec « réduire les animations » (corrigée, validée par Maxime)** :
+  - Cause : `useReducedMotion()` de Framer vaut `null` au serveur (preset complet, `translateY(8px)`) et `true` au premier rendu client (preset réduit). React ne corrige pas les attributs qui diffèrent : le widget, la mini-carte et les sections de l'incident **restaient décalés de 8 px** pour ces utilisateurs.
+  - Mesures (transform calculé après chargement) : ancien code → `translateY(8px)`, corrigé → `none`, comme sans reduced motion.
+  - Correctif : hook `usePrefersReducedMotion()` (`lib/use-prefers-reduced-motion.ts`, `useSyncExternalStore`, `false` au serveur) utilisé par Dashboard, NightSummary, IncidentDetail, ReasoningCard, Sidebar, StatusDot et AttackMap. `useReducedMotion()` de Framer n'est plus utilisé.
+  - Preuve : `e2e/dev/hydration.spec.ts` (`npm run dev-checks`, en `next dev`, avec et sans reduced motion). Sur l'ancien code, 3 écrans échouaient (`/`, `/incidents/inc-4821`, `/sources`). Corrigé : 12/12.
+  - **Captures** : les 20 références contenant le décalage (Dashboard, 8 détails d'incident, raisonnement déplié, desktop et mobile) ont été régénérées, et elles seules.
+
 ## Ajouts de tests
 
 - **2.5** : le test d'équivalence de temps entre les réponses 401 du webhook est marqué `@pytest.mark.timing` et exclu de la suite par défaut (`-m "not timing"`), pour éviter les échecs aléatoires. On le lance avec `uv run pytest -m timing`.

@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { ChevronRight, Check } from "lucide-react";
 import { Badge } from "@/components/atoms/Badge";
 import { cn } from "@/lib/cn";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import {
   scaleIn,
   scaleInReduced,
@@ -35,7 +36,7 @@ const ROW =
  * ni alerte, une seule ligne "Nuit calme".
  */
 export function NightSummary({ period, critical, warning, safeSources, href }: NightSummaryProps) {
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const item = reduced ? staggerItemReduced : staggerItem;
   const calm = critical === 0 && warning === 0;
 

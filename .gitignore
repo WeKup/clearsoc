@@ -1,8 +1,50 @@
+# --- Secrets : aucun fichier d'environnement réel n'est versionné ---------------
+# Seuls les gabarits *.example le sont (placeholders uniquement).
+.env
+.env.*
+*.env
+*.env.*
+!*.env.example
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+service-account*.json
+
+# --- Données locales ---------------------------------------------------------
+# Bases de géolocalisation (téléchargées, licence propre).
+*.mmdb
+
+# --- Node / Next.js ----------------------------------------------------------
 node_modules/
 .next/
-.env
-*.env.local
-__pycache__/
-*.pyc
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# --- Python ------------------------------------------------------------------
 .venv/
+__pycache__/
+*.py[cod]
 dist/
+build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Tests e2e (rapports ; les captures de référence sont versionnées) --------
+test-results/
+playwright-report/
+blob-report/
+
+# --- Éditeurs et système -----------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

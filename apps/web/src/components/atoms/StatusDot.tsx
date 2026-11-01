@@ -1,7 +1,8 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { cn } from "@/lib/cn";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import { pulseGlow } from "@/utils/motion";
 
 export type DotStatus = "online" | "offline" | "syncing" | "error";
@@ -30,7 +31,7 @@ interface StatusDotProps {
 
 export function StatusDot({ status, showLabel = false, className }: StatusDotProps) {
   const label = DOT_LABEL[status];
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = usePrefersReducedMotion();
   const dotClass = cn("size-2 rounded-full", DOT_COLOR[status]);
 
   return (

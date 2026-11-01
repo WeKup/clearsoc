@@ -1,0 +1,20 @@
+[project]
+name = "clearsoc-queue"
+version = "0.1.0"
+description = "ClearSOC — Redis Streams (consumer groups) et notifications pub/sub"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "clearsoc-shared",
+    "redis>=8.1.0",
+]
+
+[tool.uv.sources]
+clearsoc-shared = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "clearsoc_queue"
+module-root = ""

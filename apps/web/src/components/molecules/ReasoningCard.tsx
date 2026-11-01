@@ -1,15 +1,16 @@
 "use client";
 
 import { useId, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import { expandCollapse, expandCollapseReduced } from "@/utils/motion";
 
 /** Raisonnement de l'IA, pliable, fermé par défaut. */
 export function ReasoningCard({ reasons }: { reasons: string[] }) {
   const [open, setOpen] = useState(false);
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const panelId = useId();
 
   return (

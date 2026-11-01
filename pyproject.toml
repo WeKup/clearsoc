@@ -1,0 +1,110 @@
+# Racine du workspace Python (uv). Ce projet est « virtuel » : il ne se construit pas,
+# il rassemble les paquets du monorepo dans un seul environnement et un seul lockfile.
+[project]
+name = "clearsoc"
+version = "0.1.0"
+description = "ClearSOC — workspace Python (API, agents, paquets partagés)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "clearsoc-shared",
+  "clearsoc-db",
+  "clearsoc-queue",
+  "clearsoc-connectors",
+  "clearsoc-api",
+  "clearsoc-agents",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*", "apps/api", "apps/agents"]
+
+[tool.uv.sources]
+clearsoc-shared = { workspace = true }
+clearsoc-db = { workspace = true }
+clearsoc-queue = { workspace = true }
+clearsoc-connectors = { workspace = true }
+clearsoc-api = { workspace = true }
+clearsoc-agents = { workspace = true }
+
+# ---------------------------------------------------------------------------
+# Lint et formatage
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["apps/web", "e2e"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",  # pycodestyle, pyflakes
+  "I",            # tri des imports
+  "N",            # nommage
+  "UP",           # syntaxe Python moderne
+  "B",            # bugs probables
+  "BLE",          # except trop large : toujours un choix explicite
+  "S",            # sécurité (règles bandit)
+  "ASYNC",        # pièges asyncio
+  "DTZ",          # dates sans fuseau
+  "T20",          # print oubliés
+  "SIM", "C4", "PT", "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# assert est la manière normale d'écrire un test pytest.
+"**/tests/**" = ["S101"]
+"tests/**" = ["S101"]
+# Scripts lancés à la main : print est leur sortie normale.
+"scripts/**" = ["T20"]
+
+# ---------------------------------------------------------------------------
+# Typage
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+packages = [
+  "clearsoc_shared",
+  "clearsoc_db",
+  "clearsoc_queue",
+  "clearsoc_connectors",
+  "clearsoc_api",
+  "clearsoc_agents",
+  "scripts",
+]
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests", "packages", "apps/api", "apps/agents"]
+# importlib : plusieurs dossiers tests/ peuvent contenir des fichiers de même nom.
+addopts = [
+  "--import-mode=importlib",
+  "--strict-markers",
+  "-m", "not timing and not live_github and not live_aws",
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "docker: lance de vrais conteneurs (Postgres, Redis) via testcontainers ; Docker doit tourner",
+  "timing: mesures de temps de réponse, sensibles à la charge de la machine (lancer avec -m timing)",
+  "live_github: appelle la vraie API GitHub avec GITHUB_TOKEN (lancer avec -m live_github)",
+  "live_aws: appelle la vraie API AWS (lancer avec -m live_aws)",
+]
+filterwarnings = ["error"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.14",
+    "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.4.1.post1",
+    "ruff>=0.17.3",
+    "syrupy>=6.1.1",
+    "testcontainers[postgres,redis]>=4.15.0",
+]

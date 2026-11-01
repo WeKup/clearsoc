@@ -9,7 +9,8 @@ import type { MotionProps, TargetAndTransition, Variants } from "framer-motion";
  * - Chaque preset a une variante `*Reduced` (fade seul, aucun translate).
  *   <MotionConfig reducedMotion="user"> (cf. components/Providers.tsx) applique déjà
  *   ce comportement aux transforms ; les variantes explicites servent quand on veut
- *   choisir soi-même (ex. useReducedMotion()).
+ *   choisir soi-même (usePrefersReducedMotion(), jamais useReducedMotion() de Framer,
+ *   qui crée un écart d'hydratation).
  * - Ce fichier n'importe que des types de framer-motion : il peut être lu depuis
  *   un composant serveur ; seuls les <motion.*> doivent vivre dans un composant client.
  * - Les valeurs brutes pour le CSS (quand Framer Motion est overkill) sont dans `motionCss`.

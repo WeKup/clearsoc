@@ -60,16 +60,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     return GROUPS.flatMap((g) => matches.filter((i) => i.group === g));
   }, [query]);
 
+  // À chaque ouverture, la recherche repart de zéro (ajustement pendant le rendu, pas d'effet).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setQuery("");
+      setActive(0);
+    }
+  }
+
   useEffect(() => {
     if (!open) return;
     previousFocus.current = document.activeElement as HTMLElement | null;
-    setQuery("");
-    setActive(0);
     inputRef.current?.focus();
     return () => previousFocus.current?.focus();
   }, [open]);
-
-  useEffect(() => setActive(0), [query]);
 
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -132,7 +138,10 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
             role="combobox"
             aria-expanded="true"
             aria-autocomplete="list"

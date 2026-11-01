@@ -1,0 +1,7 @@
+# Configuration gitleaks : règles par défaut, sans aucune exception.
+# Toute exception future s'ajoute ici dans un bloc [[allowlists]] avec sa justification,
+# et jamais sous forme de chemin entier (on pourrait y coller un vrai secret par erreur).
+title = "ClearSOC"
+
+[extend]
+useDefault = true

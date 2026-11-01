@@ -4,6 +4,7 @@
   "scripts": {
     "visual": "playwright test --project=desktop --project=mobile",
     "visual:update": "playwright test --project=desktop --project=mobile --update-snapshots",
+    "dev-checks": "playwright test -c playwright.dev.config.ts",
     "report": "playwright show-report"
   },
   "devDependencies": {

@@ -1,12 +1,13 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { Activity, Clock, Cloud, OctagonAlert } from "lucide-react";
 import { IncidentFeed } from "@/components/molecules/IncidentFeed";
 import { MapPreview } from "@/components/molecules/MapPreview";
 import { MetricCard } from "@/components/molecules/MetricCard";
 import { NightSummary } from "@/components/molecules/NightSummary";
 import { incidents, NIGHT } from "@/lib/demo/dashboard";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 
 /**
@@ -20,7 +21,7 @@ const MAP_ORDER = 4;
 const FEED_START = 6;
 
 export function Dashboard() {
-  const reduced = useReducedMotion();
+  const reduced = usePrefersReducedMotion();
   const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
 
   return (

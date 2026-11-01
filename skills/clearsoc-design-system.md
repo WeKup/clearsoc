@@ -95,7 +95,7 @@ Animations CSS : `animate-enter`, `animate-exit`, `animate-enter-small`, `animat
 ## 2. Motion (`src/utils/motion.ts`)
 
 **Toujours utiliser les presets, jamais d'animation ad hoc.** Chaque preset a une variante `*Reduced` (fade seul, sans translate).
-`<MotionConfig reducedMotion="user">` (`components/Providers.tsx`) coupe déjà les transforms ; pour une boucle d'opacité, utiliser `useReducedMotion()`.
+`<MotionConfig reducedMotion="user">` (`components/Providers.tsx`) coupe déjà les transforms ; pour choisir un preset `*Reduced` ou couper une boucle d'opacité, utiliser `usePrefersReducedMotion()` (`lib/use-prefers-reduced-motion.ts`), **jamais `useReducedMotion()` de Framer** : il vaut `null` au serveur, ce qui crée un écart d'hydratation (contenu figé à `translateY(8px)`). Contrôle : `cd e2e && npm run dev-checks`.
 
 | Preset | Usage |
 |---|---|

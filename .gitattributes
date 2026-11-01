@@ -1,0 +1,9 @@
+# Fins de ligne LF dans le dépôt et dans les conteneurs Linux, même si l'on développe sous Windows
+# (un script shell en CRLF ne s'exécute pas dans une image Linux).
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.mmdb binary
