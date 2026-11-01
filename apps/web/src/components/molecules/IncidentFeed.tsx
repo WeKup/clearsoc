@@ -8,6 +8,8 @@ interface IncidentFeedProps {
   hrefBase: string;
   /** Nom accessible du feed. */
   label: string;
+  /** Rang de départ pour l'animation d'entrée (décale le feed après les sections du dessus). */
+  startIndex?: number;
 }
 
 /**
@@ -15,7 +17,7 @@ interface IncidentFeedProps {
  * Un séparateur très fin (1px, blanc 3 %) marque chaque changement de sévérité,
  * par exemple entre le dernier Critique et le premier Attention.
  */
-export function IncidentFeed({ incidents, hrefBase, label }: IncidentFeedProps) {
+export function IncidentFeed({ incidents, hrefBase, label, startIndex = 0 }: IncidentFeedProps) {
   const sorted = [...incidents].sort(
     (a, b) =>
       SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] ||
@@ -36,7 +38,7 @@ export function IncidentFeed({ incidents, hrefBase, label }: IncidentFeedProps) 
             <IncidentCard
               incident={incident}
               href={`${hrefBase}/${incident.id}`}
-              index={i}
+              index={startIndex + i}
               position={i + 1}
               total={sorted.length}
             />

@@ -292,6 +292,57 @@ export const drawerReduced = {
 } satisfies MotionProps;
 
 /* -------------------------------------------------------------------------- */
+/* 12. staggerContainerAt — stagger au pas variable (widget : 80ms)           */
+/*     Même usage que staggerContainer, avec staggerItem sur les enfants.     */
+/* -------------------------------------------------------------------------- */
+
+export function staggerContainerAt(step: number, delay = 0) {
+  return {
+    variants: {
+      hidden: {},
+      visible: { transition: { staggerChildren: step, delayChildren: delay } },
+    } satisfies Variants,
+    initial: "hidden",
+    animate: "visible",
+  } satisfies MotionProps;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 13. fadeSlideUpDelayed — section de page, délai = rang × 100ms             */
+/* -------------------------------------------------------------------------- */
+
+const SECTION_STEP = 0.1;
+
+export function fadeSlideUpDelayed(order = 0) {
+  return {
+    initial: { opacity: 0, y: OFFSET_Y },
+    animate: { opacity: 1, y: 0, transition: { ...enter, delay: order * SECTION_STEP } },
+  } satisfies MotionProps;
+}
+
+export function fadeSlideUpDelayedReduced(order = 0) {
+  return {
+    initial: { opacity: 0 },
+    animate: { opacity: 1, transition: { ...enter, delay: order * SECTION_STEP } },
+  } satisfies MotionProps;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 14. scaleIn — apparition d'un état unique ("Nuit calme")                   */
+/* -------------------------------------------------------------------------- */
+
+export const scaleIn = {
+  initial: { opacity: 0, scale: 0.96 },
+  animate: { opacity: 1, scale: 1, transition: enter },
+} satisfies MotionProps;
+
+/** Reduced : fade seul. */
+export const scaleInReduced = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: enter },
+} satisfies MotionProps;
+
+/* -------------------------------------------------------------------------- */
 /* Variantes reduced regroupées                                               */
 /* -------------------------------------------------------------------------- */
 

@@ -13,6 +13,11 @@ export interface MetricTrend {
   direction: Direction;
   /** Ex. "12 % vs hier" */
   label: string;
+  /**
+   * Couleur sémantique de la tendance, réservée aux sévérités :
+   * "critical" quand ça empire, "safe" quand ça s'améliore. Neutre par défaut.
+   */
+  tone?: "critical" | "safe";
 }
 
 interface MetricCardProps {
@@ -98,7 +103,14 @@ export function MetricCard({
         </dd>
 
         {trend && TrendIcon ? (
-          <dd className="mt-2 inline-flex items-center gap-1 text-body-sm text-fg-secondary">
+          <dd
+            className={cn(
+              "mt-2 inline-flex items-center gap-1 text-body-sm",
+              trend.tone === "critical" && "text-severity-critical",
+              trend.tone === "safe" && "text-severity-safe",
+              !trend.tone && "text-fg-secondary",
+            )}
+          >
             <TrendIcon aria-hidden="true" className="size-4" />
             <span className="sr-only">{DIRECTION_SR[trend.direction]} : </span>
             {trend.label}
