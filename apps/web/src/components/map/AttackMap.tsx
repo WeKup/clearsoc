@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Pause, Play } from "lucide-react";
 import { SEVERITY_RANK } from "@/lib/severity";
 import {
   attacks as allAttacks,
@@ -43,6 +44,7 @@ export function AttackMap() {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [activeIds, setActiveIds] = useState<string[]>([]);
+  const [paused, setPaused] = useState(false);
 
   const attacks = useMemo(() => {
     const since = new Date(DEMO_NOW).getTime() - PERIOD_HOURS[period] * 3_600_000;
@@ -64,14 +66,28 @@ export function AttackMap() {
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col gap-3 overflow-hidden px-4 pb-4 sm:px-6">
+      <h1 className="sr-only">Carte des attaques</h1>
       <div
-        role="toolbar"
+        role="group"
         aria-label="Filtres de la carte"
         className="flex shrink-0 items-center gap-6 overflow-x-auto pb-1"
       >
         <FilterGroup label="Période" options={PERIODS} value={period} onChange={setPeriod} />
         <FilterGroup label="Type" options={TYPES} value={type} onChange={setType} />
         <FilterGroup label="Sévérité" options={SEVERITIES} value={severity} onChange={setSeverity} />
+        {/* WCAG 2.2.2 : une animation qui dure plus de 5 s doit pouvoir être mise en pause. */}
+        <button
+          type="button"
+          onClick={() => setPaused((p) => !p)}
+          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-control px-2.5 py-1 text-body-sm font-medium text-fg-secondary transition-[color,background-color,transform] duration-micro ease-out hover:bg-white/[0.03] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50 active:scale-[0.98]"
+        >
+          {paused ? (
+            <Play aria-hidden="true" className="size-3.5" />
+          ) : (
+            <Pause aria-hidden="true" className="size-3.5" />
+          )}
+          {paused ? "Reprendre l'animation" : "Mettre en pause l'animation"}
+        </button>
       </div>
 
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,40%)] gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-1">
@@ -80,6 +96,7 @@ export function AttackMap() {
             attacks={attacks}
             highlightedId={activeHighlight}
             onActiveChange={setActiveIds}
+            paused={paused}
           />
         </div>
         <AttackPanel

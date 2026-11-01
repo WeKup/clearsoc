@@ -14,7 +14,7 @@ const buttonVariants = cva(
     // Le transform (tap) est géré par Framer Motion ; le CSS ne gère que le reste.
     "transition-[box-shadow,background-color,border-color,color,opacity] duration-micro ease-out",
     // Focus visible : anneau blanc 30 %, décalé du fond
-    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
     // Disabled : opacité 0.3 + curseur interdit (pas de pointer-events-none, sinon le curseur ne s'affiche pas)
     "disabled:cursor-not-allowed disabled:opacity-30",
     "aria-busy:cursor-progress",

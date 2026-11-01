@@ -20,7 +20,7 @@ export function ReasoningCard({ reasons }: { reasons: string[] }) {
           aria-expanded={open}
           aria-controls={panelId}
           onClick={() => setOpen((o) => !o)}
-          className="flex w-full items-center justify-between gap-3 rounded-card p-5 text-left text-subtitle font-semibold text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+          className="flex w-full items-center justify-between gap-3 rounded-card p-5 text-left text-subtitle font-semibold text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50"
         >
           Pourquoi c&apos;est suspect
           <ChevronDown

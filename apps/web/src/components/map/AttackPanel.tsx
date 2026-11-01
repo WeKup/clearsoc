@@ -27,6 +27,7 @@ export function AttackPanel({ attacks, highlightedId, activeIds, onHighlight }: 
         </h2>
         <p className="font-mono text-caption text-fg-secondary" aria-live="polite">
           {attacks.length}
+          <span className="sr-only"> {attacks.length > 1 ? "attaques affichées" : "attaque affichée"}</span>
         </p>
       </header>
 
@@ -46,7 +47,7 @@ export function AttackPanel({ attacks, highlightedId, activeIds, onHighlight }: 
               onBlur={() => onHighlight(null)}
               className={cn(
                 "relative flex flex-col gap-2 rounded-control p-3 transition-colors duration-micro ease-out",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50",
                 highlightedId === attack.id ? "bg-white/[0.06]" : "hover:bg-white/[0.03]",
               )}
             >
@@ -65,7 +66,7 @@ export function AttackPanel({ attacks, highlightedId, activeIds, onHighlight }: 
                 <SeverityBadge severity={attack.severity} />
                 <time
                   dateTime={attack.at}
-                  className="shrink-0 whitespace-nowrap font-mono text-caption text-fg-muted"
+                  className="shrink-0 whitespace-nowrap font-mono text-caption text-fg-secondary"
                 >
                   {formatTimestampUtc(attack.at)}
                 </time>

@@ -18,7 +18,7 @@ export function MapPreview({ href }: { href: string }) {
       </div>
       <Link
         href={href}
-        className="inline-flex items-center gap-1.5 text-body-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+        className="inline-flex items-center gap-1.5 text-body-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50"
       >
         Voir la carte
         <ArrowRight aria-hidden="true" className="size-4" />

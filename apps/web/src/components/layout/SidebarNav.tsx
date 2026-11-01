@@ -18,7 +18,7 @@ function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void 
       className={cn(
         "relative flex items-center gap-3 rounded-control px-3 py-2 text-body-sm font-medium no-underline hover:no-underline",
         "transition-colors duration-micro ease-out",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50",
         active
           ? "bg-white/[0.04] text-fg"
           : "text-fg-inactive hover:bg-white/[0.02] hover:text-fg-hover",
@@ -32,7 +32,7 @@ function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void 
       ) : null}
       <Icon aria-hidden="true" className="size-4 shrink-0" />
       <span className="flex-1">{item.label}</span>
-      {item.soon ? <span className="text-caption font-normal text-fg-muted">soon</span> : null}
+      {item.soon ? <span className="text-caption font-normal text-fg-secondary">soon</span> : null}
     </Link>
   );
 }

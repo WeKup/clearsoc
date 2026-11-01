@@ -32,6 +32,7 @@ function DashboardContent() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 pb-12 pt-2 sm:px-6">
+      <h1 className="sr-only">Dashboard</h1>
       <motion.div {...section(0)}>
         <NightSummary {...NIGHT} href="/incidents" />
       </motion.div>

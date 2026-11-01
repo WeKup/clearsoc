@@ -39,8 +39,8 @@ const config: Config = {
           DEFAULT: "#FAFAFA",
           secondary: "#888888",
           muted: "#555555",
-          inactive: "#666666", // item de nav inactif
-          hover: "#888888", // item de nav au survol
+          inactive: "#888888", // item de nav inactif (AA : #666 ne faisait que 3,3:1)
+          hover: "#FAFAFA", // item de nav au survol
         },
         avatar: "#222222", // placeholder d'avatar
         severity: {

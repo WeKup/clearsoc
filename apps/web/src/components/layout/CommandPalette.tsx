@@ -135,13 +135,14 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             onChange={(e) => setQuery(e.target.value)}
             role="combobox"
             aria-expanded="true"
+            aria-autocomplete="list"
             aria-controls={listId}
             aria-activedescendant={results[active] ? `${uid}-${results[active].id}` : undefined}
             aria-label="Rechercher"
             autoComplete="off"
             spellCheck={false}
             placeholder="Rechercher..."
-            className="h-12 w-full bg-transparent text-body text-fg placeholder:text-fg-muted focus:outline-none"
+            className="h-12 w-full bg-transparent text-body text-fg placeholder:text-fg-secondary focus:outline-none"
           />
         </div>
 
@@ -156,7 +157,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               if (!items.length) return null;
               return (
                 <div key={group} role="group" aria-labelledby={`${uid}-g-${group}`} className="mb-1 last:mb-0">
-                  <div id={`${uid}-g-${group}`} className="px-3 py-1.5 text-caption font-medium text-fg-muted">
+                  <div id={`${uid}-g-${group}`} className="px-3 py-1.5 text-caption font-medium text-fg-secondary">
                     {group}
                   </div>
                   {items.map((item) => {
@@ -181,7 +182,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                         <Icon aria-hidden="true" className="size-4 shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{item.label}</span>
                         {item.detail ? (
-                          <span className="shrink-0 font-mono text-caption text-fg-muted">{item.detail}</span>
+                          <span className="shrink-0 font-mono text-caption text-fg-secondary">{item.detail}</span>
                         ) : null}
                         {selected ? (
                           <CornerDownLeft aria-hidden="true" className="size-3.5 shrink-0 text-fg-muted" />

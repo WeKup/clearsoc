@@ -64,7 +64,7 @@ export function IncidentCard({ incident, href, index = 0, position, total }: Inc
       className={cn(
         "group relative flex items-start gap-4 rounded-card border border-line bg-bg-elevated p-4",
         "transition-[background-color] duration-micro ease-out hover:bg-bg-subtle",
-        "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-fg/30",
+        "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-fg/50",
         ACCENT[severity],
       )}
     >
@@ -90,7 +90,7 @@ export function IncidentCard({ incident, href, index = 0, position, total }: Inc
           </span>
           {cve ? <span className="font-mono text-fg">{cve}</span> : null}
           {ip ? <span className="font-mono">{ip}</span> : null}
-          <time dateTime={detectedAt} className="font-mono text-fg-muted">
+          <time dateTime={detectedAt} className="font-mono text-fg-secondary">
             {formatTimestampUtc(detectedAt)}
           </time>
         </div>

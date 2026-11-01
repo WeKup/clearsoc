@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ALL_NAV_ITEMS } from "@/lib/nav";
 
@@ -7,6 +8,11 @@ export function generateStaticParams() {
   return ALL_NAV_ITEMS.filter((i) => i.href !== "/").map((i) => ({
     section: i.href.slice(1),
   }));
+}
+
+export function generateMetadata({ params }: { params: { section: string } }): Metadata {
+  const item = ALL_NAV_ITEMS.find((i) => i.href === `/${params.section}`);
+  return { title: item ? `${item.label} · ClearSOC` : "ClearSOC" };
 }
 
 /* Placeholder : les écrans arrivent dans les phases suivantes. */

@@ -4,10 +4,10 @@ import { cn } from "@/lib/cn";
 
 /** Styles partagés par Input et Textarea (dark, focus ring blanc). */
 export const controlClasses = cn(
-  "w-full rounded-control bg-bg-well px-3 text-body text-fg placeholder:text-fg-muted",
+  "w-full rounded-control bg-bg-well px-3 text-body text-fg placeholder:text-fg-secondary",
   "transition-[box-shadow,background-color] duration-micro ease-out",
   "hover:bg-bg-subtle",
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50 focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
   "disabled:cursor-not-allowed disabled:opacity-40",
   // Erreur : anneau blanc plus marqué + icône et message (jamais la couleur seule)
   "aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-fg/60",

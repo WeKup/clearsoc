@@ -16,6 +16,8 @@ interface AttackCanvasProps {
   highlightedId: string | null;
   /** Appelé quand l'ensemble des attaques en cours d'animation change (pour animer le panneau). */
   onActiveChange?: (ids: string[]) => void;
+  /** Animation en pause : même rendu statique que prefers-reduced-motion. */
+  paused?: boolean;
 }
 
 interface Scene {
@@ -55,12 +57,13 @@ function prepare(canvas: HTMLCanvasElement, width: number, height: number): Canv
  * (redessinées à chaque frame par requestAnimationFrame). Purement décoratif pour les
  * lecteurs d'écran : l'information est dans le panneau latéral.
  */
-export function AttackCanvas({ attacks, highlightedId, onActiveChange }: AttackCanvasProps) {
+export function AttackCanvas({ attacks, highlightedId, onActiveChange, paused = false }: AttackCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const dotsRef = useRef<HTMLCanvasElement>(null);
   const attacksRef = useRef<HTMLCanvasElement>(null);
   const [scene, setScene] = useState<Scene | null>(null);
-  const reduced = usePrefersReducedMotion();
+  const prefersReduced = usePrefersReducedMotion();
+  const reduced = prefersReduced || paused;
 
   // Valeurs lues par la boucle d'animation sans la relancer.
   const arcs = useMemo(() => (scene ? buildArcs(attacks, scene.projection) : []), [scene, attacks]);

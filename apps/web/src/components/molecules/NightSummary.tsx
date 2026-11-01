@@ -50,7 +50,7 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
           </span>
           Pendant que tu dormais
         </h2>
-        <time className="font-mono text-caption text-fg-muted">{period}</time>
+        <span className="font-mono text-caption text-fg-secondary">{period}</span>
       </header>
 
       {calm ? (
@@ -73,10 +73,10 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
                 href={href}
                 className={cn(
                   ROW,
-                  "bg-severity-critical/[0.08] text-severity-critical no-underline transition-colors duration-micro ease-out hover:bg-severity-critical/[0.12] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30",
+                  "bg-severity-critical/[0.08] text-severity-critical no-underline transition-colors duration-micro ease-out hover:bg-severity-critical/[0.12] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50",
                 )}
               >
-                <Badge variant="critical" className="tabular-nums">
+                <Badge variant="critical" aria-hidden="true" className="tabular-nums">
                   {critical}
                 </Badge>
                 <span className="flex-1">
@@ -93,10 +93,10 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
                 href={href}
                 className={cn(
                   ROW,
-                  "bg-severity-warning/[0.08] text-severity-warning no-underline transition-colors duration-micro ease-out hover:bg-severity-warning/[0.12] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30",
+                  "bg-severity-warning/[0.08] text-severity-warning no-underline transition-colors duration-micro ease-out hover:bg-severity-warning/[0.12] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50",
                 )}
               >
-                <Badge variant="warning" className="tabular-nums">
+                <Badge variant="warning" aria-hidden="true" className="tabular-nums">
                   {warning}
                 </Badge>
                 <span className="flex-1">
@@ -110,7 +110,7 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
           {/* Information, pas une action : non cliquable, donc sans chevron. */}
           <motion.li variants={item.variants}>
             <div className={cn(ROW, "bg-severity-safe/[0.08] text-severity-safe")}>
-              <Badge variant="safe" className="tabular-nums">
+              <Badge variant="safe" aria-hidden="true" className="tabular-nums">
                 {safeSources}
               </Badge>
               <span className="flex-1">

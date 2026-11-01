@@ -43,7 +43,7 @@ export function Playbook({ steps }: { steps: PlaybookStep[] }) {
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggle(step.id)}
-                    className="peer absolute inset-0 size-4 cursor-pointer appearance-none rounded-badge border border-line-strong bg-transparent transition-colors duration-micro ease-out checked:border-transparent checked:bg-btn-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-elevated"
+                    className="peer absolute inset-0 size-4 cursor-pointer appearance-none rounded-badge border border-fg-secondary bg-transparent transition-colors duration-micro ease-out checked:border-transparent checked:bg-btn-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-elevated"
                   />
                   <Check
                     aria-hidden="true"
@@ -55,10 +55,10 @@ export function Playbook({ steps }: { steps: PlaybookStep[] }) {
                   <span
                     className={cn(
                       "text-body-sm font-medium transition-colors duration-micro ease-out",
-                      checked ? "text-fg-muted line-through" : "text-fg",
+                      checked ? "text-fg-secondary line-through" : "text-fg",
                     )}
                   >
-                    <span className="mr-2 font-mono text-fg-muted">{i + 1}.</span>
+                    <span className="mr-2 font-mono text-fg-secondary">{i + 1}.</span>
                     {step.title}
                   </span>
                   <span className="text-body-sm text-fg-secondary">{step.description}</span>

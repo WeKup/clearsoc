@@ -22,18 +22,18 @@ export function AiSummary({ summary }: { summary: AiSummaryData }) {
           <Sparkles aria-hidden="true" className="size-4 text-fg" />
           Résumé IA
         </h2>
-        <p className="text-caption text-fg-muted">Généré par ClearSOC AI</p>
+        <p className="text-caption text-fg-secondary">Généré par ClearSOC AI</p>
       </header>
 
       <div className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium uppercase tracking-wide text-fg-muted">
+        <h3 className="text-caption font-medium uppercase tracking-wide text-fg-secondary">
           Ce qui s&apos;est passé
         </h3>
         <p className="text-body leading-[1.6] text-fg">{happened}</p>
       </div>
 
       <div className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium uppercase tracking-wide text-fg-muted">
+        <h3 className="text-caption font-medium uppercase tracking-wide text-fg-secondary">
           Impact
         </h3>
         <p className="flex items-start gap-2 rounded-control bg-severity-critical/[0.06] px-3 py-2 text-body-sm leading-[1.6] text-severity-critical">
@@ -43,7 +43,7 @@ export function AiSummary({ summary }: { summary: AiSummaryData }) {
       </div>
 
       <div className="flex flex-col gap-2">
-        <h3 className="text-caption font-medium uppercase tracking-wide text-fg-muted">
+        <h3 className="text-caption font-medium uppercase tracking-wide text-fg-secondary">
           Données exposées
         </h3>
         <dl className="flex flex-col gap-1 rounded-control bg-bg-well px-3 py-2 font-mono text-body-sm">

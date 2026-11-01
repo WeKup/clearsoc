@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck } from "lucide-react";
 import { Badge } from "@/components/atoms/Badge";
@@ -26,11 +26,19 @@ export function IncidentHeader({ incident }: { incident: Incident }) {
   const { title, severity, detectedAt, source, ip, cve } = incident;
   const resolved = status === "resolved";
 
+  // Un bouton qui devient disabled perd le focus : on le porte sur le statut, qui est alors annoncé.
+  const statusRef = useRef<HTMLSpanElement>(null);
+  const previousStatus = useRef(status);
+  useEffect(() => {
+    if (previousStatus.current !== status) statusRef.current?.focus();
+    previousStatus.current = status;
+  }, [status]);
+
   return (
     <header className="flex flex-col gap-4">
       <Link
         href="/incidents"
-        className="inline-flex items-center gap-1.5 self-start text-body-sm text-fg-secondary no-underline transition-colors duration-micro ease-out hover:text-fg hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+        className="inline-flex items-center gap-1.5 self-start text-body-sm text-fg-secondary no-underline transition-colors duration-micro ease-out hover:text-fg hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50"
       >
         <ArrowLeft aria-hidden="true" className="size-4" />
         Incidents
@@ -41,13 +49,15 @@ export function IncidentHeader({ incident }: { incident: Incident }) {
           <h1 className="text-title font-semibold text-fg sm:text-heading">{title}</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm text-fg-secondary">
             <SeverityBadge severity={severity} />
-            <Badge
-              variant={resolved ? "safe" : "neutral"}
-              className={resolved ? undefined : "bg-white/[0.06] text-fg-secondary"}
-              aria-live="polite"
-            >
-              {STATUS_LABEL[status]}
-            </Badge>
+            <span ref={statusRef} tabIndex={-1} className="rounded-badge focus:outline-none focus-visible:ring-2 focus-visible:ring-fg/50">
+              <span className="sr-only">Statut : </span>
+              <Badge
+                variant={resolved ? "safe" : "neutral"}
+                className={resolved ? undefined : "bg-white/[0.06] text-fg-secondary"}
+              >
+                {STATUS_LABEL[status]}
+              </Badge>
+            </span>
             <span className="inline-flex items-center gap-2">
               <ServiceLogo service={source.service} size="sm" />
               <span>
@@ -57,7 +67,7 @@ export function IncidentHeader({ incident }: { incident: Incident }) {
             </span>
             {cve ? <span className="font-mono text-fg">{cve}</span> : null}
             {ip ? <span className="font-mono">{ip}</span> : null}
-            <time dateTime={detectedAt} className="font-mono text-fg-muted">
+            <time dateTime={detectedAt} className="font-mono text-fg-secondary">
               {formatTimestampUtc(detectedAt)}
             </time>
           </div>

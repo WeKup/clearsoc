@@ -152,7 +152,7 @@ export function AddSourceModal({ onClose, onAdd }: AddSourceModalProps) {
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            className="-mr-2 -mt-2 inline-flex size-9 items-center justify-center rounded-control text-fg-secondary transition-colors duration-micro ease-out hover:bg-white/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+            className="-mr-2 -mt-2 inline-flex size-9 items-center justify-center rounded-control text-fg-secondary transition-colors duration-micro ease-out hover:bg-white/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50"
           >
             <X aria-hidden="true" className="size-4" />
           </button>
@@ -166,7 +166,7 @@ export function AddSourceModal({ onClose, onAdd }: AddSourceModalProps) {
                   type="button"
                   data-autofocus={i === 0 ? "" : undefined}
                   onClick={() => setService(s)}
-                  className="flex w-full items-center gap-3 rounded-control border border-line bg-bg-well p-3 text-left text-body font-medium text-fg transition-colors duration-micro ease-out hover:border-line-hover hover:bg-bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+                  className="flex w-full items-center gap-3 rounded-control border border-line bg-bg-well p-3 text-left text-body font-medium text-fg transition-colors duration-micro ease-out hover:border-line-hover hover:bg-bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50"
                 >
                   <ServiceLogo service={s} />
                   {SERVICE_NAME[s]}

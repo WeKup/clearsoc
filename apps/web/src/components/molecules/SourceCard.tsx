@@ -55,7 +55,7 @@ export function SourceCard({ source, index = 0, enter, href }: SourceCardProps) 
         "relative flex flex-col gap-4 rounded-card border border-line bg-bg-elevated p-5",
         STATUS_TINT[status],
         href &&
-          "transition-[background-color] duration-micro ease-out hover:bg-bg-subtle has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-fg/30",
+          "transition-[background-color] duration-micro ease-out hover:bg-bg-subtle has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-fg/50",
       )}
     >
       <div className="flex items-start gap-3">
