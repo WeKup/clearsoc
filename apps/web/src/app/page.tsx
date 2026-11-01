@@ -87,7 +87,7 @@ const sources: Source[] = [
 
 export default function Page() {
   return (
-    <main className="mx-auto flex max-w-5xl flex-col gap-12 px-4 py-12 sm:px-6">
+    <div className="mx-auto flex max-w-5xl flex-col gap-12 px-4 py-12 sm:px-6">
       <header className="flex flex-col gap-2">
         <h1 className="text-heading font-semibold">Phase 1 : design system</h1>
         <p className="text-subtitle text-fg-secondary">
@@ -191,6 +191,6 @@ export default function Page() {
           label="Incidents récents"
         />
       </section>
-    </main>
+    </div>
   );
 }

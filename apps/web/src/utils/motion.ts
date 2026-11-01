@@ -267,6 +267,31 @@ export const pulseGlowReduced = {
 } satisfies MotionProps;
 
 /* -------------------------------------------------------------------------- */
+/* 11. drawer + overlayFade — sidebar mobile (panneau 400ms, sortie 320ms)    */
+/*     Backdrop : fade seul. Panneau : slide depuis la gauche.                */
+/*     À placer dans <AnimatePresence>.                                       */
+/* -------------------------------------------------------------------------- */
+
+export const overlayFade = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: enter },
+  exit: { opacity: 0, transition: exit },
+} satisfies MotionProps;
+
+export const drawer = {
+  initial: { x: "-100%" },
+  animate: { x: 0, transition: enter },
+  exit: { x: "-100%", transition: exit },
+} satisfies MotionProps;
+
+/** Reduced : pas de translate, le panneau apparaît en fondu. */
+export const drawerReduced = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: enter },
+  exit: { opacity: 0, transition: exit },
+} satisfies MotionProps;
+
+/* -------------------------------------------------------------------------- */
 /* Variantes reduced regroupées                                               */
 /* -------------------------------------------------------------------------- */
 
@@ -280,4 +305,5 @@ export const reducedPresets = {
   listItem: listItemReduced,
   expandCollapse: expandCollapseReduced,
   pulseGlow: pulseGlowReduced,
+  drawer: drawerReduced,
 } as const;
