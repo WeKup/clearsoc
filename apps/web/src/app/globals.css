@@ -1,0 +1,60 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    background-color: #0a0a0a;
+  }
+
+  body {
+    @apply bg-bg font-sans text-body text-fg antialiased;
+    font-feature-settings: "cv11", "ss01";
+    min-height: 100vh;
+    /* Couches, de haut en bas :
+       1. halo très léger en haut de page (profondeur sans couleur)
+       2. quadrillage blueprint : lignes de 1px à 2 % de blanc, tous les 64px */
+    background-image:
+      radial-gradient(
+        ellipse at 50% 0%,
+        rgba(255, 255, 255, 0.02) 0%,
+        transparent 60%
+      ),
+      repeating-linear-gradient(
+        to right,
+        rgba(255, 255, 255, 0.02) 0,
+        rgba(255, 255, 255, 0.02) 1px,
+        transparent 1px,
+        transparent 64px
+      ),
+      repeating-linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.02) 0,
+        rgba(255, 255, 255, 0.02) 1px,
+        transparent 1px,
+        transparent 64px
+      );
+    background-repeat: no-repeat, repeat, repeat;
+    background-size: 100% 100vh, auto, auto;
+  }
+
+  /* Liens : blanc, soulignés au survol, aucune couleur */
+  a {
+    @apply text-fg underline-offset-4 hover:underline;
+  }
+
+  ::selection {
+    background-color: rgba(250, 250, 250, 0.2);
+    color: #fafafa;
+  }
+
+  /* Scrollbars discrètes (feeds, panels) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #222222 transparent;
+  }
+}
