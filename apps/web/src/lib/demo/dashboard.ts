@@ -8,7 +8,7 @@ export const NIGHT = {
   period: "23h → 8h",
   critical: 2,
   warning: 5,
-  safeSources: 3,
+  safeSources: 2,
 } as const;
 
 export const incidents: Incident[] = [

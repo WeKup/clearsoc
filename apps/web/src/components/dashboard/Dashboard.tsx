@@ -10,14 +10,14 @@ import { incidents, NIGHT } from "@/lib/demo/dashboard";
 import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 
 /**
- * Ordre d'apparition : widget → métriques → feed → mini-map.
+ * Ordre à l'écran : widget → métriques → mini-map → feed. Ordre d'apparition : widget → métriques → mini-map → feed.
  * Le widget et la mini-map entrent en bloc (fadeSlideUp décalé) ; les métriques et le
  * feed entrent card par card via listItem (stagger 50 ms), avec un rang de départ qui
  * les place après le widget.
  */
 const METRICS_START = 1;
-const FEED_START = 4;
-const MAP_ORDER = 5;
+const MAP_ORDER = 4;
+const FEED_START = 6;
 
 export function Dashboard() {
   const reduced = useReducedMotion();
@@ -29,10 +29,11 @@ export function Dashboard() {
         <NightSummary {...NIGHT} href="/incidents" />
       </motion.div>
 
-      {/* Bento : 2 colonnes sur mobile, 4 sur desktop, gap constant de 16px. */}
-      <div className="grid grid-cols-2 items-start gap-4 lg:grid-cols-4">
-        <h2 className="sr-only">Indicateurs clés</h2>
+      {/* Bento : 2 colonnes sur mobile, 4 sur desktop. Les cards couvrent 3 rangées partagées
+          (sous-grille) : le gap vertical passe par mb-4 sur chaque card, annulé en bas par -mb-4. */}
+      <section aria-label="Indicateurs clés" className="-mb-4 grid grid-cols-2 gap-x-4 lg:grid-cols-4">
         <MetricCard
+          className="mb-4"
           index={METRICS_START}
           label="Incidents actifs"
           value={7}
@@ -40,6 +41,7 @@ export function Dashboard() {
           trend={{ direction: "up", label: "3 de plus qu'hier", tone: "critical" }}
         />
         <MetricCard
+          className="mb-4"
           index={METRICS_START + 1}
           label="Temps de réponse moyen"
           value={14}
@@ -48,6 +50,7 @@ export function Dashboard() {
           trend={{ direction: "down", label: "22 % vs semaine", tone: "safe" }}
         />
         <MetricCard
+          className="mb-4"
           index={METRICS_START + 2}
           label="Sources connectées"
           value={2}
@@ -55,6 +58,7 @@ export function Dashboard() {
           icon={<Cloud />}
         />
         <MetricCard
+          className="mb-4"
           index={METRICS_START + 3}
           label="Dernier incident critique"
           value={4}
@@ -62,21 +66,21 @@ export function Dashboard() {
           icon={<OctagonAlert />}
           trend={{ direction: "flat", label: "il y a 4h 18min" }}
         />
+      </section>
 
-        <section className="col-span-2">
-          <h2 className="sr-only">Incidents récents</h2>
-          <IncidentFeed
-            incidents={incidents}
-            hrefBase="/incidents"
-            label="Incidents récents"
-            startIndex={FEED_START}
-          />
-        </section>
+      <motion.div {...section(MAP_ORDER)}>
+        <MapPreview href="/map" />
+      </motion.div>
 
-        <motion.div {...section(MAP_ORDER)} className="col-span-2">
-          <MapPreview href="/map" />
-        </motion.div>
-      </div>
+      <section>
+        <h2 className="sr-only">Incidents récents</h2>
+        <IncidentFeed
+          incidents={incidents}
+          hrefBase="/incidents"
+          label="Incidents récents"
+          startIndex={FEED_START}
+        />
+      </section>
     </div>
   );
 }

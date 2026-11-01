@@ -47,7 +47,7 @@ export function Header({ onOpenMenu, onOpenPalette }: HeaderProps) {
           onClick={onOpenPalette}
           aria-label="Ouvrir la palette de commandes"
           aria-keyshortcuts="Meta+K Control+K"
-          className="hidden rounded-badge bg-bg-subtle px-2 py-0.5 font-mono text-caption text-fg-muted transition-colors duration-micro ease-out hover:text-fg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30 sm:inline-flex"
+          className="hidden rounded-badge bg-white/[0.06] px-2 py-0.5 font-mono text-caption text-fg-secondary transition-colors duration-micro ease-out hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30 sm:inline-flex"
         >
           ⌘K
         </button>

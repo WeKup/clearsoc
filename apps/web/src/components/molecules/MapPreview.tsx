@@ -6,7 +6,7 @@ export function MapPreview({ href }: { href: string }) {
   return (
     <section
       aria-labelledby="map-preview-title"
-      className="flex h-[200px] flex-col justify-between rounded-card border border-line bg-bg-elevated p-5 transition-colors duration-micro ease-out hover:border-line-hover"
+      className="flex h-[240px] flex-col justify-between rounded-card border border-line bg-bg-elevated p-5 transition-colors duration-micro ease-out hover:border-line-hover"
     >
       <div className="flex flex-col gap-1">
         <h2 id="map-preview-title" className="text-subtitle font-semibold text-fg">

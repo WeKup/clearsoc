@@ -25,7 +25,7 @@ export function IncidentFeed({ incidents, hrefBase, label, startIndex = 0 }: Inc
   );
 
   return (
-    <div role="feed" aria-label={label} className="flex flex-col gap-2">
+    <div role="feed" aria-label={label} className="grid grid-cols-1 gap-3 lg:grid-cols-2">
       {sorted.map((incident, i) => {
         const previous = sorted[i - 1];
         const severityChanged = previous && previous.severity !== incident.severity;
@@ -33,7 +33,7 @@ export function IncidentFeed({ incidents, hrefBase, label, startIndex = 0 }: Inc
           <Fragment key={incident.id}>
             {severityChanged ? (
               // Purement visuel : un feed ne contient que des <article> pour les lecteurs d'écran.
-              <div aria-hidden="true" className="border-b border-b-white/[0.03]" />
+              <div aria-hidden="true" className="col-span-full border-b border-b-white/[0.03]" />
             ) : null}
             <IncidentCard
               incident={incident}

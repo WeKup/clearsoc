@@ -63,7 +63,9 @@ export function MetricCard({
     <motion.div
       {...listItem(index)}
       className={cn(
-        "relative overflow-hidden rounded-card border border-line bg-bg-elevated p-5",
+        // Sous-grille : la card couvre 3 rangées du parent (label / chiffre / tendance), partagées
+        // avec ses voisines, donc mêmes hauteurs et mêmes lignes de base.
+        "relative row-span-3 grid grid-rows-subgrid overflow-hidden rounded-card border border-line bg-bg-elevated p-5",
         className,
       )}
     >
@@ -85,7 +87,7 @@ export function MetricCard({
         />
       </svg>
 
-      <dl className="relative flex flex-col [&>dt]:mb-6">
+      <dl className="relative row-span-3 grid grid-rows-subgrid gap-y-0 [&>dt]:mb-6">
         <dt className="flex items-center justify-between gap-2 text-body-sm font-medium text-fg-secondary">
           {label}
           {icon ? (

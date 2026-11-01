@@ -43,6 +43,9 @@ export function NightSummary({ period, critical, warning, safeSources, href }: N
     <section aria-labelledby="night-summary-title" className="rounded-card bg-bg-elevated p-5">
       <header className="flex items-baseline justify-between gap-4">
         <h2 id="night-summary-title" className="text-subtitle font-semibold text-fg">
+          <span aria-hidden="true" className="mr-2">
+            🌙
+          </span>
           Pendant que tu dormais
         </h2>
         <time className="font-mono text-caption text-fg-muted">{period}</time>
