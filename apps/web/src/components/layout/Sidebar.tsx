@@ -27,7 +27,7 @@ export function Sidebar({ mobileOpen, onMobileClose }: SidebarProps) {
 
   return (
     <>
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 bg-bg-elevated lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 border-r border-white/[0.04] bg-bg-elevated lg:block">
         <SidebarContent />
       </aside>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { Bell, Menu } from "lucide-react";
+import { Bell, ChevronRight, Menu } from "lucide-react";
 import { ALL_NAV_ITEMS, isActive } from "@/lib/nav";
 
 interface HeaderProps {
@@ -32,9 +32,7 @@ export function Header({ onOpenMenu, onOpenPalette }: HeaderProps) {
           <span className="text-fg-muted">ClearSOC</span>
           {section ? (
             <>
-              <span aria-hidden="true" className="text-fg-muted">
-                /
-              </span>
+              <ChevronRight aria-hidden="true" className="size-3.5 text-fg-muted" />
               <span aria-current="page" className="font-medium text-fg">
                 {section}
               </span>
