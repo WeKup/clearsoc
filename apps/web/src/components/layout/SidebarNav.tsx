@@ -21,7 +21,7 @@ function NavLink({ item, onNavigate }: { item: NavItem; onNavigate?: () => void 
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30",
         active
           ? "bg-white/[0.04] text-fg"
-          : "text-[#666] hover:bg-white/[0.02] hover:text-fg-secondary",
+          : "text-fg-inactive hover:bg-white/[0.02] hover:text-fg-hover",
       )}
     >
       {active ? (

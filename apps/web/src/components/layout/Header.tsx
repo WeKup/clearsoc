@@ -56,7 +56,7 @@ export function Header({ onOpenMenu, onOpenPalette }: HeaderProps) {
         <button type="button" aria-label="Notifications" className={iconButton}>
           <Bell aria-hidden="true" className="size-4" />
         </button>
-        <span aria-hidden="true" className="size-7 rounded-full bg-[#222]" />
+        <span aria-hidden="true" className="size-7 rounded-full bg-avatar" />
       </div>
     </header>
   );
