@@ -1,0 +1,53 @@
+"""Attaques tracées sur la carte, géolocalisées par le backend."""
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, Text
+from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.orm import Mapped, mapped_column
+
+from clearsoc_shared.enums import AttackSeverity, AttackType
+
+from .base import Base, TenantMixin, enum_check, new_id
+
+
+class Attack(TenantMixin, Base):
+    __tablename__ = "attacks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["organization_id", "source_id"],
+            ["sources.organization_id", "sources.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["organization_id", "incident_id"],
+            ["incidents.organization_id", "incidents.id"],
+            ondelete="SET NULL (incident_id)",
+        ),
+        Index("ix_attacks_at", "organization_id", "at"),
+        enum_check("attack_type", AttackType),
+        enum_check("severity", AttackSeverity),
+        CheckConstraint("country_code ~ '^[A-Z]{2}$'", name="country_code_iso2"),
+        CheckConstraint(
+            "origin_lon BETWEEN -180 AND 180 AND origin_lat BETWEEN -90 AND 90"
+            " AND target_lon BETWEEN -180 AND 180 AND target_lat BETWEEN -90 AND 90",
+            name="coordinates_valid",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
+    source_id: Mapped[uuid.UUID]
+    incident_id: Mapped[uuid.UUID | None]
+    ip: Mapped[str] = mapped_column(INET)
+    country_name: Mapped[str] = mapped_column(Text)
+    country_code: Mapped[str] = mapped_column(Text)
+    origin_lon: Mapped[float]
+    origin_lat: Mapped[float]
+    target_name: Mapped[str] = mapped_column(Text)
+    target_lon: Mapped[float]
+    target_lat: Mapped[float]
+    attack_type: Mapped[str] = mapped_column(Text)
+    label: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime]

@@ -4,8 +4,11 @@ version = "0.1.0"
 description = "ClearSOC — modèles, migrations, couche d'accès multi-organisations"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "clearsoc-shared",
+    "pgvector>=0.5.1",
+    "sqlalchemy[asyncio]>=2.1.6",
 ]
 
 [tool.uv.sources]

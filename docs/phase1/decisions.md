@@ -44,7 +44,7 @@ La numérotation des étapes du plan (8 étapes par prompt) fait foi. Les fichie
 | D-19 | Le simulateur tourne dans le conteneur `agents`. `preview_texts` tourne aussi sur l'hôte. |
 | D-20 | **Écart à la spec** : les connecteurs vont dans `packages/connectors/` (et non `apps/api/services/ingestion/`), et le polling tourne dans le runner des agents. |
 | D-21 | **Exception** : `compose.yml` **à la racine du dépôt**. Le lancement se fait par un simple `docker compose up`. Les Dockerfiles restent dans `apps/*`, avec la racine comme contexte de build. **Écart à la spec**, qui prévoyait `docker/`. |
-| D-22 | Purge du journal possible uniquement avec le rôle Postgres `clearsoc_maintenance` (reset démo, suppression d'organisation). |
+| D-22 | Suppression dans le journal possible uniquement par le rôle `clearsoc_maintenance`, et uniquement pour la chaîne de démo (reset du simulateur). Précisé en 2.3 : la suppression d'une organisation est hors Phase 1. |
 | D-23 | Chaînage de hash (`prev_hash`, `row_hash`) par organisation sur `incident_activity`. **Ajout** : insertions sérialisées par organisation (`pg_advisory_xact_lock` sur l'organisation, dans la transaction de l'action), sinon la chaîne bifurque. Test avec des écritures concurrentes. |
 | D-24 | `embedding` nullable, rien n'est généré en Phase 1. |
 | D-25 | `reasoning` : 2 à 4 raisons dans le schéma, 3 visées par les templates spécialisés. |
@@ -105,6 +105,66 @@ Vérifié dans la documentation officielle GitHub :
   - Correctif : hook `usePrefersReducedMotion()` (`lib/use-prefers-reduced-motion.ts`, `useSyncExternalStore`, `false` au serveur) utilisé par Dashboard, NightSummary, IncidentDetail, ReasoningCard, Sidebar, StatusDot et AttackMap. `useReducedMotion()` de Framer n'est plus utilisé.
   - Preuve : `e2e/dev/hydration.spec.ts` (`npm run dev-checks`, en `next dev`, avec et sans reduced motion). Sur l'ancien code, 3 écrans échouaient (`/`, `/incidents/inc-4821`, `/sources`). Corrigé : 12/12.
   - **Captures** : les 20 références contenant le décalage (Dashboard, 8 détails d'incident, raisonnement déplié, desktop et mobile) ont été régénérées, et elles seules.
+
+## Étape 2.3 — Base de données et isolation (2026-11-01)
+
+**Migrations** (`packages/db/clearsoc_db/migrations/versions/`)
+- `0001_schema` : 15 tables, index, extension `vector`, rôles et droits. Généré par autogenerate, puis relu et corrigé à la main. L'autogénération avait produit un index d'unicité sur `lower('email')` (une constante) au lieu de `lower(email)`, et un `BIGSERIAL` implicite sur `incident_activity.seq`.
+- `0002_activity_journal` : journal append-only et chaîné (D-22, D-23).
+- `0003_tenant_isolation` : RLS activée **et forcée** sur les 14 tables d'organisation (13 tables métier + `organizations`), une politique `tenant_isolation` par table (`USING` + `WITH CHECK` sur `app_current_org()`). Également : RLS sur `users`, fonction `auth_find_user`, politiques du rôle de maintenance (revue de Maxime, voir ci-dessous).
+- Un test vérifie que les modèles Python correspondent exactement au schéma migré, et un autre l'aller-retour montée → descente → montée.
+
+**Rôles PostgreSQL**
+- `clearsoc_app` (API, agents) : NOSUPERUSER, NOBYPASSRLS, propriétaire d'aucune table. Droits table par table. Pas d'UPDATE ni de DELETE sur `incident_activity`, pas de DELETE sur `raw_events`, UPDATE limité à certaines colonnes sur `organizations`, `users`, `memberships` et `invitations`.
+- `clearsoc_maintenance` : **pas de BYPASSRLS**. Il a SELECT et DELETE sur quatre tables seulement (`raw_events`, `sources`, `incidents`, `incident_activity`), et aucun INSERT ni UPDATE nulle part. La base le borne par des politiques RLS :
+  - **`raw_events`** : uniquement les lignes de plus de 7 jours. La rétention est inscrite dans la base : même une purge lancée avec une rétention nulle ne touche pas un événement récent ;
+  - **`sources`, `incidents`, `incident_activity`** : uniquement les données de démo (`is_demo`). Le trigger du journal ajoute une seconde barrière (DELETE autorisé seulement si `OLD.is_demo`).
+
+  Les tables filles d'un incident ou d'une source de démo suivent par cascade des clés étrangères. La suppression d'une organisation n'est pas couverte en Phase 1 : elle demandera une décision propre (droit à l'effacement face à la conservation des preuves).
+  **`DATABASE_MAINTENANCE_URL` ne doit être fournie qu'au conteneur `agents`** (à appliquer en 3.6) : ni l'API ni le front ne la reçoivent.
+- `clearsoc_auth` : ne se connecte jamais (NOLOGIN), sans BYPASSRLS. Propriétaire de `auth_find_user`, il ne lit que `users(id, email, hashed_password)`.
+- Les migrations créent les rôles **sans LOGIN**. Le mot de passe est donné au déploiement par `python -m clearsoc_db.roles`, jamais dans une migration. Le format est imposé (24 à 128 caractères `[A-Za-z0-9_-]`), ce qui rend toute injection impossible dans `ALTER ROLE`, qui n'accepte pas de paramètre lié.
+- Nouvelles variables : `DATABASE_ADMIN_URL` (migrations), `DB_APP_PASSWORD`, `DB_MAINTENANCE_PASSWORD`, `DATABASE_MAINTENANCE_URL`. `DATABASE_URL` utilise désormais `clearsoc_app`.
+
+**Couche d'accès unique** : `clearsoc_db.tenancy.tenant_session(org)` ouvre une transaction et y fixe `app.org_id` par `set_config(…, true)` (équivalent de SET LOCAL, mais avec une valeur liée). Sans organisation, `app_current_org()` vaut NULL, donc aucune ligne n'est visible et toute écriture est refusée.
+
+**Écarts et décisions**
+- **Clés étrangères composites** `(organization_id, id)` entre tables d'une même organisation (ajout, non demandé par la spec). La RLS ne contrôle pas les clés étrangères : sans elles, une ligne de A pourrait pointer vers une ligne de B.
+- **RLS sur `users`** (revue de Maxime ; le premier jet la laissait sans RLS, ce qui aurait permis à une route mal écrite d'exposer les e-mails de tous les clients). `users` reste une identité globale sans `organization_id`, mais le rôle applicatif :
+  - **voit** l'utilisateur courant (`app.user_id`) et les membres de l'organisation courante (via `memberships`, elle-même isolée) ;
+  - **ne crée ni ne modifie que lui-même** (`id = app_current_user()`).
+
+  Sans aucun contexte, il ne voit personne. Les outils correspondants sont `tenant_session(org, user_id=…)` et `user_session(user_id)` (inscription, profil).
+- **Connexion et inscription** : fonction `auth_find_user(email)`, SECURITY DEFINER minimale. Ses caractéristiques :
+  - `search_path = pg_catalog, pg_temp` fixé ;
+  - `users` désigné par son nom complet ;
+  - elle ne renvoie que `user_id` et `hashed_password`, avec une comparaison d'e-mail insensible à la casse ;
+  - son propriétaire est `clearsoc_auth` et non un superuser ;
+  - EXECUTE est retiré à PUBLIC et accordé au seul `clearsoc_app`.
+
+  C'est la seule voie de lecture de `users` pour une session sans organisation. À l'inscription, elle sert à vérifier qu'un e-mail est libre, puis l'utilisateur est créé dans une `user_session` à son propre id. Le choix de l'organisation après connexion sera traité en 2.8.
+- **Seule table sans RLS : `alembic_version`**, sur laquelle le rôle applicatif n'a aucun droit (testé). Un test garantit que toute table qui porte `organization_id` est protégée.
+- **Deux chaînes de journal par organisation** (précision de D-23) : la chaîne est séparée par `(organisation, réelle/démo)`. `is_demo` est recopié depuis l'incident par le trigger. Sans cela, le reset de la démo (D-22), qui supprime des lignes du journal, casserait la chaîne réelle. Avec cette séparation, il supprime une chaîne démo entière et la chaîne réelle reste vérifiable.
+- **Journal sérialisé par organisation** (ajout validé) : verrou `pg_advisory_xact_lock` pris dans le trigger, puis attribution de `seq` et de l'heure (`clock_timestamp()`) **après** le verrou, pour que l'ordre des numéros soit celui de la chaîne. Le trigger refuse toute écriture hors READ COMMITTED : à un niveau d'isolation plus élevé, la lecture du maillon précédent pourrait être périmée. Testé avec 40 écritures simultanées : aucune bifurcation.
+- **Append-only : ce que ça garantit, et ce que ça ne garantit pas** (formulation corrigée après revue).
+  - **Le trigger empêche** :
+    - toute réécriture par l'application (qui n'a de toute façon ni UPDATE ni DELETE : double barrière) ;
+    - toute suppression hors chaîne démo par la maintenance ;
+    - les UPDATE, DELETE et TRUNCATE d'un superuser, **tant que le trigger est actif**.
+  - **Il ne protège pas d'un superuser** : celui-ci peut désactiver le trigger. Contre lui, la garantie est la **détection**. `verify_activity_journal(org)` vérifie les deux chaînes d'une organisation et localise chaque rupture (`seq`, chaîne, incident, et nature : `content` si la ligne a été modifiée, `link` si une ligne a été supprimée ou insérée avant elle). Deux tests le prouvent, en désactivant le trigger avec le superuser du test : une modification est détectée sur la ligne exacte, une suppression sur la ligne qui suit.
+  - **Limite connue** : supprimer les **dernières** lignes d'une chaîne ne laisse aucune rupture. Il faut un ancrage externe du dernier hachage (export des preuves, phase 2).
+- **Numéros d'incident** (ajout validé) : `UPDATE organizations SET next_incident_number = next_incident_number + 1 … RETURNING`, sous verrou de ligne. Testé avec 30 créations simultanées : numéros uniques et contigus. `public_id` est une colonne calculée STORED (`'inc-' || number`).
+- **Purge** : `clearsoc_db.maintenance.purge_raw_events`, rétention 7 jours, refusée si elle n'est pas lancée avec le rôle de maintenance. Les alertes survivent : la clé étrangère `ON DELETE SET NULL (raw_event_id)` (PostgreSQL ≥ 15) ne vide que le lien. La planification se fera dans le runner des agents (2.6).
+- **Playbook partagé** (D-17) : `incident_playbook_progress(incident_id, step_id, checked_by, checked_at)`, une ligne par étape cochée.
+- **Préparation de la phase 2** : table `incident_entities` (identités, IP et ressources liées à un incident, pour la vérification « c'était toi ? »), colonne `alerts.suppressed_by` (règles de suppression).
+
+**Preuve « tests d'abord »** : les tests d'isolation ont été lancés sur les migrations 0001 et 0002, sans RLS. Résultat : **70 échecs** sur de vraies fuites. A voyait les incidents d'une autre organisation, une session sans organisation voyait les sources, un UPDATE de A touchait 2 incidents de B, A pouvait créer une alerte au nom de B, une préférence pouvait être déplacée vers B, et la purge comptait 11 événements visibles au lieu d'1. Avec 0003 : tous passent.
+
+**Risque R-6 (fuite de SET LOCAL par le pool)** : deux tests sur un pool d'**une seule** connexion (même `pg_backend_pid`) :
+- **séquentiel** : A, puis une session sans organisation, puis B ;
+- **concurrent** : 60 transactions lancées en même temps (A, B ou sans organisation), qui se passent la main en pleine transaction, dont une sur cinq échoue (rollback). Chacune ne voit que son organisation.
+
+Les corrections issues de la revue (RLS sur `users`, bridage du rôle de maintenance, vérification localisée du journal) ont été ajoutées avant le commit de l'étape : 144 tests passent.
 
 ## Ajouts de tests
 

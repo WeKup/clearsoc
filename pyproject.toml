@@ -51,9 +51,18 @@ select = [
   "SIM", "C4", "PT", "RUF",
 ]
 
+[tool.ruff.lint.isort]
+known-first-party = [
+  "clearsoc_shared", "clearsoc_db", "clearsoc_queue", "clearsoc_connectors",
+  "clearsoc_api", "clearsoc_agents", "scripts", "conftest", "db_factories",
+]
+
 [tool.ruff.lint.per-file-ignores]
 # assert est la manière normale d'écrire un test pytest.
-"**/tests/**" = ["S101"]
+# S608 : SQL construit à partir de noms de tables pris dans des listes fixes du test.
+"**/tests/**" = ["S101", "S608"]
+# DDL construit à partir de noms de tables et de rôles constants du fichier.
+"**/migrations/**" = ["S608"]
 "tests/**" = ["S101"]
 # Scripts lancés à la main : print est leur sortie normale.
 "scripts/**" = ["T20"]
@@ -74,12 +83,16 @@ packages = [
   "clearsoc_agents",
   "scripts",
 ]
+# Scripts Alembic : noms de fichiers non importables (0001_schema.py), exécutés par Alembic.
+exclude = ["/migrations/"]
 
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages", "apps/api", "apps/agents"]
+# Helpers de test importables par nom (préfixés par paquet pour éviter les collisions).
+pythonpath = ["packages/db/tests"]
 # importlib : plusieurs dossiers tests/ peuvent contenir des fichiers de même nom.
 addopts = [
   "--import-mode=importlib",
@@ -98,6 +111,7 @@ filterwarnings = ["error"]
 
 [dependency-groups]
 dev = [
+    "asyncpg-stubs>=0.32.0",
     "hypothesis>=6.170.14",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
