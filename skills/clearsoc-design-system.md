@@ -134,6 +134,7 @@ Un composant = un fichier. Serveur par défaut ; `"use client"` seulement pour i
 | `Button` | `variant` primary (action principale, une par vue) · secondary · danger ; `size` sm/md/lg (lg = 44px tactile) ; `loading` (ghost + spinner, `aria-busy`), `icon`. Disabled : opacité 0.3. |
 | `Badge` | `variant` critical/warning/safe/info (avec glow) ou neutral. Pour une sévérité, préférer `SeverityBadge`. Neutre « discret » : `bg-white/[0.06] text-fg-secondary`. |
 | `Input` / `Textarea` | `label`, `hint`, `error`, `mono` (données brutes). Reliés via `Field` (`aria-describedby`, `role="alert"` sur l'erreur). |
+| `Switch` | interrupteur on/off (`role="switch"`, `aria-checked`). Props : `checked`, `onChange`, `labelledBy`, `describedBy?`. Allumé = blanc (`bg-btn-primary`, comme le bouton primary), éteint = contour `fg-secondary` ; la position du bouton change aussi, donc l'état n'est jamais porté par la couleur seule. Toujours le placer à côté d'un libellé visible dont l'id est passé en `labelledBy`. |
 | `StatusDot` | `status` online/offline/syncing/error, `showLabel`. « syncing » = blanc qui respire (pas de couleur). |
 | `ServiceLogo` | `service` aws/gcp/github, `size` sm/md. Monogramme teinté. `SERVICE_NAME` donne le nom complet. |
 | `Tooltip` | texte court, `side`, `delay`. Fondu seul. Escape ferme. |
@@ -152,6 +153,7 @@ Un composant = un fichier. Serveur par défaut ; `"use client"` seulement pour i
 | `Timeline` | événements chronologiques ; le déclencheur a un dot plus gros, coloré. |
 | `ReasoningCard` | disclosure fermé par défaut (`expandCollapse`). |
 | `Playbook` | étapes numérotées avec cases à cocher (état local). |
+| `SettingsSection` | bloc de la page Settings : titre `h2`, description, contenu (card standard, `aria-labelledby`). |
 | `FilterGroup` | groupe de boutons ghost (`aria-pressed`) ; actif = `bg-white/[0.06]`. |
 
 ### Layout (`components/layout/`)
@@ -163,8 +165,8 @@ La navigation vit dans `lib/nav.ts` (`placeholder: true` = servi par `app/[secti
 ### Pages et blocs de page
 
 `dashboard/Dashboard` · `incident/IncidentsPage`, `IncidentDetail`, `IncidentHeader` · `sources/SourcesPage`, `AddSourceModal` ·
-`map/AttackMap`, `AttackCanvas`, `AttackPanel`.
-Routes : `/` · `/incidents` · `/incidents/[id]` (démo : `inc-4821` seulement) · `/sources` · `/map` · `/veille`, `/terminal`, `/settings` (placeholders).
+`map/AttackMap`, `AttackCanvas`, `AttackPanel` · `settings/SettingsPage` (squelette statique : champs du profil désactivés, « Inviter » sans effet, interrupteurs en état local).
+Routes : `/` · `/incidents` · `/incidents/[id]` (les 8 incidents de démo ; id inconnu = 404) · `/sources` · `/map` · `/settings` · `/veille`, `/terminal` (seuls placeholders, `placeholder: true` dans `lib/nav.ts`).
 Une page ne doit pas être masquée par `app/[section]` : n'y laisser que les écrans sans page dédiée.
 
 ### Quand utiliser quoi
@@ -180,7 +182,12 @@ Une page ne doit pas être masquée par `app/[section]` : n'y laisser que les é
 - Tailwind utility classes uniquement. CSS custom seulement pour les keyframes (dans `tailwind.config.ts`) et `globals.css` (fond, scrollbars).
 - `cn()` (`lib/cn.ts`) pour fusionner les classes. **tailwind-merge ne connaît pas les tokens custom** : toute nouvelle taille de texte, `bg-image` ou ombre custom doit être déclarée dans `lib/cn.ts`, sinon `text-body-sm` efface `text-fg`.
 - Variantes de composants avec `class-variance-authority` (cf. `Button`, `Badge`).
-- Données de démo dans `lib/demo/*` (`dashboard.ts`, `incident-4821.ts`, `sources.ts`, `attacks.ts`) ; elles doivent rester cohérentes entre elles (mêmes IP, horaires, compteurs).
+- Données de démo dans `lib/demo/*` (`dashboard.ts`, `sources.ts`, `attacks.ts`, `incidents/`) ; elles doivent rester cohérentes entre elles (mêmes IP, horaires, compteurs).
+- **`lib/demo/incidents/`** : le détail de chaque incident, un fichier par incident (`inc-4821.ts`, `inc-4819.ts`, `inc-4818.ts`, `inc-4815.ts`, `inc-4813.ts`, `inc-4811.ts`, `inc-4809.ts`, `inc-4806.ts`), plus `types.ts` et `index.ts`.
+  - Un fichier exporte un `IncidentBody` : `summary` (`happened`, `impact`, `exposed: { heading, lines[] }`), `timeline` (événements ISO, un seul `trigger`), `reasoning` (3-4 raisons), `playbook` (étapes `step-N`).
+  - L'**incident lui-même** (titre, sévérité, source, date, IP/CVE) n'est jamais dupliqué : `index.ts` l'assemble depuis la liste de `lib/demo/dashboard.ts` pour que feed et détail ne divergent pas. `INCIDENT_DETAILS` est la table exportée ; importer les types depuis `@/lib/demo/incidents`.
+  - Pour ajouter un incident : l'ajouter à `dashboard.ts`, créer son `inc-XXXX.ts`, l'enregistrer dans `BODIES` (`index.ts`). La page `/incidents/[id]` génère ses routes depuis `INCIDENT_DETAILS` et passe `key={id}` à `IncidentDetail` pour ne pas partager l'état (statut, étapes cochées) entre deux incidents.
+  - `exposed.heading` s'adapte à l'incident (« Données exposées », « Comptes ciblés », « Secret concerné », « Composants concernés »…) ; la ligne d'impact de `AiSummary` prend la teinte de la sévérité.
 - Dates : `formatTimestampUtc` / `formatTimeUtc` (`lib/format.ts`) — déterministes en UTC, donc identiques serveur/client (pas de mismatch d'hydratation). Les aléas décoratifs sont seedés (`lib/sparkline.ts`).
 - Chaque page exporte un `metadata.title` du type `"Page · ClearSOC"` ; les données dynamiques passent par `generateMetadata`.
 - Mobile : sidebar → drawer, grilles → une colonne. Cibles tactiles ≥ 44px pour les actions principales (`size="lg"`).
@@ -210,6 +217,7 @@ Une page ne doit pas être masquée par `app/[section]` : n'y laisser que les é
 - **Landmarks et titres** : lien d'évitement « Aller au contenu » → `<main id="main">` ; un `h1` par page (visible ou `sr-only`) ; `<nav aria-label>`, `aria-current="page"`.
 - **Modales et drawer** : `role="dialog"` + `aria-modal` + `aria-labelledby`, focus piégé (Tab/Maj+Tab), Escape ferme, retour du focus à l'élément déclencheur, arrière-plan `inert` sous le drawer.
 - **Palette** : combobox (`aria-expanded`, `aria-controls`, `aria-activedescendant`, `aria-autocomplete="list"`) + listbox en groupes.
+- **Interrupteur** : `role="switch"` + `aria-checked`, nommé par `aria-labelledby` (libellé visible) et décrit par `aria-describedby` ; focus visible `ring-fg/50`.
 - **Disclosure** : `button` avec `aria-expanded` / `aria-controls` dans un titre.
 - **Formulaires** : `<label>` relié, `aria-invalid`, erreur en `role="alert"`, aide via `aria-describedby`.
 - **Annonces** : `role="status"` pour le résultat d'un filtre ; le focus passe au statut quand un bouton se désactive.
