@@ -41,7 +41,11 @@ export function IncidentHeader({ incident }: { incident: Incident }) {
           <h1 className="text-title font-semibold text-fg sm:text-heading">{title}</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-body-sm text-fg-secondary">
             <SeverityBadge severity={severity} />
-            <Badge variant={resolved ? "safe" : "neutral"} aria-live="polite">
+            <Badge
+              variant={resolved ? "safe" : "neutral"}
+              className={resolved ? undefined : "bg-white/[0.06] text-fg-secondary"}
+              aria-live="polite"
+            >
               {STATUS_LABEL[status]}
             </Badge>
             <span className="inline-flex items-center gap-2">
@@ -78,7 +82,7 @@ export function IncidentHeader({ incident }: { incident: Incident }) {
           </Button>
           <Button
             variant="danger"
-            icon={<ArrowUpRight />}
+            icon={<ArrowUpRight className="opacity-70" />}
             disabled={status === "escalated" || resolved}
             onClick={() => setStatus("escalated")}
           >

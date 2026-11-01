@@ -24,7 +24,7 @@ export function IncidentDetail({ data }: { data: IncidentDetailData }) {
         <IncidentHeader incident={data.incident} />
       </motion.div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[65fr_35fr] lg:items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[65fr_35fr] lg:items-start lg:gap-x-8">
         <div className="flex min-w-0 flex-col gap-6">
           <motion.div {...section(1)}>
             <AiSummary summary={data.summary} />

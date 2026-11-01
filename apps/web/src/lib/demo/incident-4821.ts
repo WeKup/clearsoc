@@ -17,9 +17,17 @@ export interface PlaybookStep {
   description: string;
 }
 
+export interface AiSummaryData {
+  /** 1-2 phrases. */
+  happened: string;
+  /** Une ligne. */
+  impact: string;
+  exposed: { bucket: string; objects: number; window: string };
+}
+
 export interface IncidentDetailData {
   incident: Incident;
-  summary: string;
+  summary: AiSummaryData;
   timeline: TimelineEvent[];
   reasoning: string[];
   playbook: PlaybookStep[];
@@ -37,8 +45,13 @@ export const INCIDENT_4821: IncidentDetailData = {
     ip: "185.220.101.34",
   },
 
-  summary:
-    "Une clé d'accès AWS (AKIAIOSFODNN7EXAMPLE) appartenant à l'utilisateur IAM deploy-bot a été poussée dans un commit public du dépôt acme-corp/api-gateway à 03:41 UTC. Elle donne un accès en lecture et en écriture au bucket S3 de production acme-prod-uploads, qui contient les fichiers envoyés par vos clients. Six minutes plus tard, elle a été utilisée depuis 185.220.101.34, un nœud de sortie Tor, et 214 objets ont été lus. Considérez ces données comme potentiellement exfiltrées : la clé doit être révoquée sans attendre.",
+  summary: {
+    happened:
+      "Une clé d'accès AWS de l'utilisateur IAM deploy-bot a été poussée dans un commit public de acme-corp/api-gateway à 03:41 UTC. Six minutes plus tard, elle a été utilisée depuis 185.220.101.34, un nœud de sortie Tor.",
+    impact:
+      "Accès en lecture et écriture à la production : traitez les données du bucket comme exfiltrées.",
+    exposed: { bucket: "s3://acme-prod-uploads", objects: 214, window: "3 min" },
+  },
 
   timeline: [
     {

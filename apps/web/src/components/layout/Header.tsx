@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell, ChevronRight, Menu } from "lucide-react";
 import { ALL_NAV_ITEMS, isActive } from "@/lib/nav";
@@ -15,7 +16,9 @@ const iconButton =
 /** Fond transparent, sans bordure : se fond dans le contenu. */
 export function Header({ onOpenMenu, onOpenPalette }: HeaderProps) {
   const pathname = usePathname();
-  const section = ALL_NAV_ITEMS.find((i) => isActive(pathname, i.href))?.label;
+  const item = ALL_NAV_ITEMS.find((i) => isActive(pathname, i.href));
+  // Sous-page (ex. /incidents/inc-4821) : la section devient un lien, la page courante un dernier maillon.
+  const subPage = item && item.href !== "/" && pathname !== item.href ? pathname.slice(item.href.length + 1) : null;
 
   return (
     <header className="flex h-14 items-center justify-between gap-4 px-4 sm:px-6">
@@ -30,12 +33,27 @@ export function Header({ onOpenMenu, onOpenPalette }: HeaderProps) {
         </button>
         <nav aria-label="Fil d'Ariane" className="flex items-center gap-2 text-body-sm">
           <span className="text-fg-muted">ClearSOC</span>
-          {section ? (
+          {item ? (
             <>
               <ChevronRight aria-hidden="true" className="size-3.5 text-fg-muted" />
-              <span aria-current="page" className="font-medium text-fg">
-                {section}
-              </span>
+              {subPage ? (
+                <>
+                  <Link
+                    href={item.href}
+                    className="text-fg-secondary no-underline transition-colors duration-micro ease-out hover:text-fg hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+                  >
+                    {item.label}
+                  </Link>
+                  <ChevronRight aria-hidden="true" className="size-3.5 text-fg-muted" />
+                  <span aria-current="page" className="font-mono font-medium text-fg">
+                    {subPage}
+                  </span>
+                </>
+              ) : (
+                <span aria-current="page" className="font-medium text-fg">
+                  {item.label}
+                </span>
+              )}
             </>
           ) : null}
         </nav>
