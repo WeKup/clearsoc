@@ -2,12 +2,20 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeoProjection } from "d3-geo";
-import { buildArcs, createProjection, drawFrame, drawLandDots } from "@/lib/attack-map";
+import {
+  activeAttackIds,
+  buildArcs,
+  createProjection,
+  drawFrame,
+  drawLandDots,
+} from "@/lib/attack-map";
 import type { Attack } from "@/lib/demo/attacks";
 
 interface AttackCanvasProps {
   attacks: Attack[];
   highlightedId: string | null;
+  /** Appelé quand l'ensemble des attaques en cours d'animation change (pour animer le panneau). */
+  onActiveChange?: (ids: string[]) => void;
 }
 
 interface Scene {
@@ -47,7 +55,7 @@ function prepare(canvas: HTMLCanvasElement, width: number, height: number): Canv
  * (redessinées à chaque frame par requestAnimationFrame). Purement décoratif pour les
  * lecteurs d'écran : l'information est dans le panneau latéral.
  */
-export function AttackCanvas({ attacks, highlightedId }: AttackCanvasProps) {
+export function AttackCanvas({ attacks, highlightedId, onActiveChange }: AttackCanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const dotsRef = useRef<HTMLCanvasElement>(null);
   const attacksRef = useRef<HTMLCanvasElement>(null);
@@ -58,6 +66,8 @@ export function AttackCanvas({ attacks, highlightedId }: AttackCanvasProps) {
   const arcs = useMemo(() => (scene ? buildArcs(attacks, scene.projection) : []), [scene, attacks]);
   const live = useRef({ arcs, highlightedId, reduced });
   live.current = { arcs, highlightedId, reduced };
+  const onActiveRef = useRef(onActiveChange);
+  onActiveRef.current = onActiveChange;
 
   // Taille : suit le conteneur.
   useEffect(() => {
@@ -104,11 +114,20 @@ export function AttackCanvas({ attacks, highlightedId }: AttackCanvasProps) {
 
     if (reduced) {
       render(0);
+      onActiveRef.current?.([]);
       return;
     }
 
+    // Le panneau n'est notifié que lorsque l'ensemble change (quelques fois par cycle).
+    let lastKey = "";
     let frame = requestAnimationFrame(function tick(now) {
       render(now);
+      const ids = activeAttackIds(now, live.current.arcs);
+      const key = ids.join(",");
+      if (key !== lastKey) {
+        lastKey = key;
+        onActiveRef.current?.(ids);
+      }
       frame = requestAnimationFrame(tick);
     });
     return () => cancelAnimationFrame(frame);

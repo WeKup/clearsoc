@@ -42,6 +42,7 @@ export function AttackMap() {
   const [type, setType] = useState<TypeFilter>("all");
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [activeIds, setActiveIds] = useState<string[]>([]);
 
   const attacks = useMemo(() => {
     const since = new Date(DEMO_NOW).getTime() - PERIOD_HOURS[period] * 3_600_000;
@@ -75,11 +76,16 @@ export function AttackMap() {
 
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,40%)] gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1">
         <div className="min-h-0 min-w-0">
-          <AttackCanvas attacks={attacks} highlightedId={activeHighlight} />
+          <AttackCanvas
+            attacks={attacks}
+            highlightedId={activeHighlight}
+            onActiveChange={setActiveIds}
+          />
         </div>
         <AttackPanel
           attacks={attacks}
           highlightedId={activeHighlight}
+          activeIds={activeIds}
           onHighlight={setHighlightedId}
         />
       </div>

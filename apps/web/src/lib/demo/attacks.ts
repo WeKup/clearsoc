@@ -13,8 +13,8 @@ export interface AttackTarget {
 export interface Attack {
   id: string;
   ip: string;
-  /** Pays d'origine : drapeau emoji + nom (lu par les lecteurs d'écran). */
-  country: { name: string; flag: string };
+  /** Pays d'origine : code ISO (badge) + nom (lu par les lecteurs d'écran). */
+  country: { name: string; code: string };
   origin: LonLat;
   target: AttackTarget;
   type: AttackType;
@@ -49,7 +49,7 @@ export const attacks: Attack[] = [
   {
     id: "atk-1",
     ip: "185.220.101.34",
-    country: { name: "Allemagne", flag: "🇩🇪" },
+    country: { name: "Allemagne", code: "DE" },
     origin: [8.68, 50.11], // Francfort
     target: PROD,
     type: "brute-force",
@@ -60,7 +60,7 @@ export const attacks: Attack[] = [
   {
     id: "atk-2",
     ip: "103.152.220.44",
-    country: { name: "Chine", flag: "🇨🇳" },
+    country: { name: "Chine", code: "CN" },
     origin: [116.4, 39.9], // Pékin
     target: PROD,
     type: "brute-force",
@@ -71,7 +71,7 @@ export const attacks: Attack[] = [
   {
     id: "atk-3",
     ip: "45.155.205.233",
-    country: { name: "Russie", flag: "🇷🇺" },
+    country: { name: "Russie", code: "RU" },
     origin: [37.62, 55.75], // Moscou
     target: ACME,
     type: "scan",
@@ -82,7 +82,7 @@ export const attacks: Attack[] = [
   {
     id: "atk-4",
     ip: "91.240.118.72",
-    country: { name: "Ukraine", flag: "🇺🇦" },
+    country: { name: "Ukraine", code: "UA" },
     origin: [30.52, 50.45], // Kyiv
     target: PROD,
     type: "ddos",
@@ -93,7 +93,7 @@ export const attacks: Attack[] = [
   {
     id: "atk-5",
     ip: "23.94.12.88",
-    country: { name: "États-Unis", flag: "🇺🇸" },
+    country: { name: "États-Unis", code: "US" },
     origin: [-118.24, 34.05], // Los Angeles
     target: ACME,
     type: "api-abuse",
@@ -104,7 +104,7 @@ export const attacks: Attack[] = [
   {
     id: "atk-6",
     ip: "141.98.11.41",
-    country: { name: "Lituanie", flag: "🇱🇹" },
+    country: { name: "Lituanie", code: "LT" },
     origin: [25.28, 54.69], // Vilnius
     target: PROD,
     type: "brute-force",

@@ -140,6 +140,11 @@ const config: Config = {
           from: { opacity: "1" },
           to: { opacity: "0" },
         },
+        // Respiration d'une ligne active (miroir de motionCss.pulse : 0.4 ↔ 1, cycle 2 s)
+        "pulse-soft": {
+          "0%, 100%": { opacity: "0.4" },
+          "50%": { opacity: "1" },
+        },
       },
       // Animations CSS : pour les cas où Framer Motion est overkill (tooltips…)
       animation: {
@@ -149,6 +154,7 @@ const config: Config = {
         "fade-in": "fade-in 400ms cubic-bezier(0.16, 1, 0.3, 1) both",
         "fade-in-small": "fade-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both",
         "fade-out": "fade-out 320ms cubic-bezier(0.16, 1, 0.3, 1) both",
+        "pulse-soft": "pulse-soft 2s ease-in-out infinite",
       },
     },
   },
