@@ -22,7 +22,9 @@ Cible : startups/PME tech ET grands comptes.
 - Bordures cards : 1px solid rgba(255,255,255,0.06), hover → 0.1
 - Texte principal : #FAFAFA
 - Texte secondaire : #888888
-- Texte muted : #555555
+- Texte muted : #555555 — fg-muted (#555) est réservé aux éléments
+  décoratifs (icônes, séparateurs). Tout texte informatif utilise
+  fg-secondary (#888) minimum pour respecter WCAG AA.
 - Accent d'action : blanc #E8E8E8 (boutons primary), hover → #FAFAFA + glow
 - Sévérité critique : #FF4545
 - Sévérité warning : #FFBA18
