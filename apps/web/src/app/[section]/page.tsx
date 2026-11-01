@@ -11,14 +11,21 @@ export function generateStaticParams() {
   }));
 }
 
-export function generateMetadata({ params }: { params: { section: string } }): Metadata {
-  const item = ALL_NAV_ITEMS.find((i) => i.href === `/${params.section}`);
+interface SectionPageProps {
+  // Next 15+ : les params de route sont asynchrones.
+  params: Promise<{ section: string }>;
+}
+
+export async function generateMetadata({ params }: SectionPageProps): Promise<Metadata> {
+  const { section } = await params;
+  const item = ALL_NAV_ITEMS.find((i) => i.href === `/${section}`);
   return { title: item ? `${item.label} · ClearSOC` : "ClearSOC" };
 }
 
 /* Placeholder : les écrans arrivent dans les phases suivantes. */
-export default function SectionPage({ params }: { params: { section: string } }) {
-  const item = ALL_NAV_ITEMS.find((i) => i.href === `/${params.section}`);
+export default async function SectionPage({ params }: SectionPageProps) {
+  const { section } = await params;
+  const item = ALL_NAV_ITEMS.find((i) => i.href === `/${section}`);
   if (!item) notFound();
 
   return (

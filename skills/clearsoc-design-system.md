@@ -14,8 +14,9 @@ Quand l'utilisateur voit de la couleur, quelque chose se passe.
 
 ## 0. Stack et contraintes techniques
 
-- Next.js **14** (App Router), React 18, **Tailwind 3**, TypeScript strict (`noUncheckedIndexedAccess`), Framer Motion 14, lucide-react.
-- Syntaxe Next 14 : `params` synchrone (`{ params }: { params: { id: string } }`), pas de `LayoutProps`, pas de `next.config.ts` (seul `next.config.mjs` est valide).
+- Next.js **16** (App Router, Turbopack), React 19, **Tailwind 3**, TypeScript strict (`noUncheckedIndexedAccess`), Framer Motion 14, lucide-react.
+- Syntaxe Next 16 : `params` asynchrone (`{ params }: { params: Promise<{ id: string }> }`, puis `const { id } = await params` dans une page `async`). La config reste dans `next.config.mjs`. Le middleware s'appelle `proxy.ts`.
+- Régression visuelle : `e2e/visual/` (Playwright). Toute modification d'un composant doit garder les captures identiques, sauf changement visuel voulu et relu.
 - Tailwind **v3** : `@tailwind base/components/utilities`, pas de `@import "tailwindcss"` ni de `@theme`.
 - Alias `@/` → `src/`. Polices : `geist` (`GeistSans`, `GeistMono`) injectées en variables CSS dans `app/layout.tsx`.
 - `<html lang="fr">`, thème dark uniquement (`color-scheme: dark`).

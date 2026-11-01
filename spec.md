@@ -18,7 +18,7 @@ Positionnement : « le Linear/Notion de la cybersécurité ». Interface en **fr
 
 | | |
 |---|---|
-| Framework | Next.js **14.2** (App Router), React 18, TypeScript strict |
+| Framework | Next.js **16** (App Router, Turbopack), React 19, TypeScript strict |
 | Style | Tailwind **3**, tokens dans `tailwind.config.ts` |
 | Animation | Framer Motion (UI) ; **canvas + `requestAnimationFrame`** pour la carte |
 | Carte | `d3-geo`, `topojson-client`, `world-atlas` (aucun appel réseau) |
@@ -33,8 +33,13 @@ npm run typecheck  # tsc --noEmit
 npm run build && npm start
 ```
 
-Notes : `params` de route est **synchrone** (Next 14). Pas de `next.config.ts` (seul `next.config.mjs` est valide en 14).
+Notes : `params` de route est **asynchrone** (Next 15+) : `params: Promise<{ id: string }>`, à `await` dans une page
+ou `generateMetadata` asynchrone. La config reste dans `next.config.mjs`. En Next 16, `middleware.ts` s'appelle `proxy.ts`.
+Montée 14 → 16 faite en Phase 1 (correctif de sécurité, voir `docs/phase1/decisions.md`, D-1).
 Alias d'import `@/` → `apps/web/src/`.
+
+Régression visuelle : `cd e2e && npm install && npm run visual` (captures Playwright de chaque écran,
+comparées à des références ; `npm run visual:update` pour les régénérer après relecture).
 
 ## 3. Arborescence
 
@@ -251,8 +256,8 @@ Les pages sont des composants clients alimentés par props : le plus simple est 
 - Incohérence de démo assumée : le widget dit « RAS sur 2 sources » alors que la métrique affiche « 2 / 3 sources connectées » (la source GitHub est en erreur).
 - Cible de la carte `prod-eu-west-3` placée à Paris (c'est bien la région `eu-west-3`) ; l'énoncé initial parlait d'Irlande (`eu-west-1`).
 - Le filtre « Abus API » de la carte a été ajouté, car « API Abuse » ne rentre ni dans brute force, ni dans scan, ni dans DDoS.
-- Pas de tests automatisés (ni unitaires, ni e2e) ; vérifications faites à la main et par scripts ponctuels.
+- Pas de tests unitaires front. Régression visuelle et console propre vérifiées par Playwright (`e2e/visual/`).
 - Accessibilité : audit sur le code et sur des calculs de contraste ; **aucun test avec lecteur d'écran ni outil automatique (axe/Lighthouse)**. Écarts P2/P3 listés dans le skill du design system.
-- `npm install` signale 2 vulnérabilités (1 haute, 1 critique) dont l'origine n'a pas été examinée.
+- ~~`npm install` signale 2 vulnérabilités (1 haute, 1 critique)~~ : corrigé en Phase 1 (montée vers Next 16, `npm audit` à 0).
 - Les actions « Escalate », la cloche de notifications et l'avatar du header n'ont pas de comportement défini : à spécifier avec le produit.
 - Le dépôt Git est local : 26 commits, rien n'a été poussé.

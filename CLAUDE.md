@@ -1,8 +1,8 @@
 # ClearSOC
 
 ## Architecture
-Monorepo. App principale dans apps/web/ (Next.js 14 App Router, 
-Tailwind 3, TypeScript strict, Framer Motion).
+Monorepo. App principale dans apps/web/ (Next.js 16 App Router, 
+React 19, Tailwind 3, TypeScript strict, Framer Motion).
 Le design system (tokens, composants, motion) vit dans apps/web/src/.
 
 ## Produit
@@ -109,7 +109,9 @@ Cible : startups/PME tech ET grands comptes.
 - Texture : Raycast devs page (grid subtil en fond)
 
 ## Écrans du projet (dans l'ordre de build)
-1. Design system + composants atoms/molecules ← EN COURS
+Front terminé (écrans 1 à 8). En cours : Phase 1 backend
+(docs/phase1/ : spec, plan, décisions).
+1. Design system + composants atoms/molecules
 2. Sidebar + AppLayout + CommandPalette + Header
 3. Dashboard — widget "Pendant que tu dormais" + grille bento 
    métriques + feed incidents + mini-map preview
