@@ -11,7 +11,7 @@ import {
 } from "@/lib/demo/attacks";
 import { AttackCanvas } from "./AttackCanvas";
 import { AttackPanel } from "./AttackPanel";
-import { FilterGroup, type FilterOption } from "./MapFilters";
+import { FilterGroup, type FilterOption } from "@/components/molecules/FilterGroup";
 
 type TypeFilter = "all" | AttackType;
 type SeverityFilter = "all" | "critical" | "warning";
