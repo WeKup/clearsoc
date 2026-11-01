@@ -33,7 +33,6 @@ export const SETTINGS_ITEM: NavItem = {
   label: "Settings",
   href: "/settings",
   icon: Settings,
-  placeholder: true,
 };
 
 export const ALL_NAV_ITEMS: NavItem[] = [...NAV_ITEMS, SETTINGS_ITEM];
