@@ -48,7 +48,7 @@ export function Playbook({ steps }: { steps: PlaybookStep[] }) {
                   <Check
                     aria-hidden="true"
                     strokeWidth={3}
-                    className="pointer-events-none absolute inset-0 m-auto size-3 text-bg opacity-0 peer-checked:opacity-100"
+                    className="pointer-events-none absolute inset-0 m-auto size-3 text-bg opacity-0 transition-opacity duration-micro ease-out peer-checked:opacity-100"
                   />
                 </span>
                 <span className="flex min-w-0 flex-col gap-0.5">

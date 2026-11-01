@@ -11,7 +11,7 @@ interface HeaderProps {
 }
 
 const iconButton =
-  "inline-flex size-9 items-center justify-center rounded-control text-fg-secondary transition-colors duration-micro ease-out hover:bg-white/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30";
+  "inline-flex size-9 items-center justify-center rounded-control text-fg-secondary transition-[color,background-color,transform] duration-micro ease-out active:scale-[0.98] hover:bg-white/[0.04] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30";
 
 /** Fond transparent, sans bordure : se fond dans le contenu. */
 export function Header({ onOpenMenu, onOpenPalette }: HeaderProps) {

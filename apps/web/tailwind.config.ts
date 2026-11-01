@@ -9,6 +9,8 @@ import type { Config } from "tailwindcss";
  * de services). Tout le reste est blanc / gris / noir.
  */
 const config: Config = {
+  // Pas de :hover collant sur écran tactile
+  future: { hoverOnlyWhenSupported: true },
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
     // Radius : jamais au-delà de 16px (pas de "bento bubble").

@@ -94,7 +94,7 @@ export function Tooltip({ content, children, side = "top", delay = 300 }: Toolti
           role="tooltip"
           className={cn(
             "pointer-events-none absolute z-50 w-max max-w-[240px] rounded-badge bg-bg-well px-2 py-1 text-caption text-fg",
-            "animate-enter-small motion-reduce:animate-fade-in-small",
+            "animate-fade-in-small",
             SIDE_CLASSES[side],
           )}
         >

@@ -1,13 +1,13 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
 import { Activity, Clock, Cloud, OctagonAlert } from "lucide-react";
+import { EntranceProvider, useSectionEntrance } from "@/components/EntranceProvider";
 import { IncidentFeed } from "@/components/molecules/IncidentFeed";
 import { MapPreview } from "@/components/molecules/MapPreview";
 import { MetricCard } from "@/components/molecules/MetricCard";
 import { NightSummary } from "@/components/molecules/NightSummary";
 import { incidents, NIGHT } from "@/lib/demo/dashboard";
-import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 
 /**
  * Ordre à l'écran : widget → métriques → mini-map → feed. Ordre d'apparition : widget → métriques → mini-map → feed.
@@ -20,8 +20,15 @@ const MAP_ORDER = 4;
 const FEED_START = 6;
 
 export function Dashboard() {
-  const reduced = useReducedMotion();
-  const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
+  return (
+    <EntranceProvider pageKey="dashboard">
+      <DashboardContent />
+    </EntranceProvider>
+  );
+}
+
+function DashboardContent() {
+  const section = useSectionEntrance();
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 pb-12 pt-2 sm:px-6">

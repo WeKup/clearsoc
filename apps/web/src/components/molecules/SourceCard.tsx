@@ -3,6 +3,7 @@
 import { motion } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc } from "@/lib/format";
+import { useEntrance } from "@/components/EntranceProvider";
 import { cardHover, cardRestStyle, listItem } from "@/utils/motion";
 import { Badge } from "@/components/atoms/Badge";
 import { ServiceLogo, type Service } from "@/components/atoms/ServiceLogo";
@@ -26,6 +27,8 @@ interface SourceCardProps {
   source: Source;
   /** Rang dans la grille : pilote le délai d'entrée (listItem). */
   index?: number;
+  /** Force l'animation d'entrée (card ajoutée après le chargement de la page). */
+  enter?: boolean;
   /** Si fourni, la card entière est un lien (et réagit au survol). */
   href?: string;
 }
@@ -36,21 +39,23 @@ const STATUS_TINT: Partial<Record<DotStatus, string>> = {
   error: "bg-tint-error",
 };
 
-export function SourceCard({ source, index = 0, href }: SourceCardProps) {
+export function SourceCard({ source, index = 0, enter, href }: SourceCardProps) {
+  const pageEntrance = useEntrance();
+  const entrance = enter ?? pageEntrance;
   const { id, service, name, account, status, lastSyncAt, error } = source;
   const titleId = `source-${id}-title`;
 
   return (
     <motion.article
       aria-labelledby={titleId}
-      {...listItem(index)}
+      {...(entrance ? listItem(index) : { initial: false as const })}
       {...(href ? cardHover : {})}
       style={href ? cardRestStyle : undefined}
       className={cn(
         "relative flex flex-col gap-4 rounded-card border border-line bg-bg-elevated p-5",
         STATUS_TINT[status],
         href &&
-          "transition-colors duration-micro ease-out hover:bg-bg-subtle has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-fg/30",
+          "transition-[background-color] duration-micro ease-out hover:bg-bg-subtle has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-fg/30",
       )}
     >
       <div className="flex items-start gap-3">

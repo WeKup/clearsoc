@@ -1,12 +1,12 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
+import { motion } from "framer-motion";
+import { EntranceProvider, useSectionEntrance } from "@/components/EntranceProvider";
 import { AiSummary } from "@/components/molecules/AiSummary";
 import { Playbook } from "@/components/molecules/Playbook";
 import { ReasoningCard } from "@/components/molecules/ReasoningCard";
 import { Timeline } from "@/components/molecules/Timeline";
 import type { IncidentDetailData } from "@/lib/demo/incident-4821";
-import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 import { IncidentHeader } from "./IncidentHeader";
 
 /**
@@ -15,8 +15,15 @@ import { IncidentHeader } from "./IncidentHeader";
  * Apparition : header → résumé → (timeline en listItem) → colonne droite.
  */
 export function IncidentDetail({ data }: { data: IncidentDetailData }) {
-  const reduced = useReducedMotion();
-  const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
+  return (
+    <EntranceProvider pageKey="incident-detail">
+      <IncidentDetailContent data={data} />
+    </EntranceProvider>
+  );
+}
+
+function IncidentDetailContent({ data }: { data: IncidentDetailData }) {
+  const section = useSectionEntrance();
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 pb-12 pt-2 sm:px-6">

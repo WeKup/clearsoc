@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { EntranceProvider } from "@/components/EntranceProvider";
 import { Badge } from "@/components/atoms/Badge";
 import { FilterGroup, type FilterOption } from "@/components/molecules/FilterGroup";
 import type { Incident } from "@/components/molecules/IncidentCard";
@@ -17,6 +18,14 @@ const FILTERS: FilterOption<SeverityFilter>[] = [
 ];
 
 export function IncidentsPage({ incidents }: { incidents: Incident[] }) {
+  return (
+    <EntranceProvider pageKey="incidents">
+      <IncidentsContent incidents={incidents} />
+    </EntranceProvider>
+  );
+}
+
+function IncidentsContent({ incidents }: { incidents: Incident[] }) {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const shown = severity === "all" ? incidents : incidents.filter((i) => i.severity === severity);
 

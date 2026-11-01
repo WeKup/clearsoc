@@ -35,7 +35,7 @@ export function FilterGroup<T extends string>({
             aria-pressed={active}
             onClick={() => onChange(option.value)}
             className={cn(
-              "rounded-control px-2.5 py-1 text-body-sm font-medium transition-colors duration-micro ease-out",
+              "rounded-control px-2.5 py-1 text-body-sm font-medium transition-[color,background-color,transform] duration-micro ease-out active:scale-[0.98]",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30",
               active
                 ? "bg-white/[0.06] text-fg"
