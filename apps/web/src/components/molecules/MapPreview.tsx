@@ -6,9 +6,9 @@ export function MapPreview({ href }: { href: string }) {
   return (
     <section
       aria-labelledby="map-preview-title"
-      className="flex h-[240px] flex-col justify-between rounded-card border border-line bg-bg-elevated p-5 transition-colors duration-micro ease-out hover:border-line-hover"
+      className="flex h-[180px] flex-col items-center justify-center gap-4 text-center rounded-card border border-line bg-bg-elevated p-5 transition-colors duration-micro ease-out hover:border-line-hover"
     >
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col items-center gap-1">
         <h2 id="map-preview-title" className="text-subtitle font-semibold text-fg">
           Carte des attaques
         </h2>
@@ -18,7 +18,7 @@ export function MapPreview({ href }: { href: string }) {
       </div>
       <Link
         href={href}
-        className="inline-flex items-center gap-1.5 self-start text-body-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
+        className="inline-flex items-center gap-1.5 text-body-sm font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/30"
       >
         Voir la carte
         <ArrowRight aria-hidden="true" className="size-4" />

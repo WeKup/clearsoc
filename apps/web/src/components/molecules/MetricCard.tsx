@@ -80,7 +80,7 @@ export function MetricCard({
         <path
           d={sparklinePath(label)}
           fill="none"
-          stroke="rgba(255, 255, 255, 0.04)"
+          stroke="rgba(255, 255, 255, 0.08)"
           strokeWidth={1.5}
           strokeLinecap="round"
           vectorEffect="non-scaling-stroke"
