@@ -1,56 +1,16 @@
-import type { Incident } from "@/components/molecules/IncidentCard";
-import type { Service } from "@/components/atoms/ServiceLogo";
+import type { IncidentBody } from "./types";
 
-export interface TimelineEvent {
-  id: string;
-  /** ISO 8601 */
-  at: string;
-  title: string;
-  source: { service: Service; name: string };
-  /** Le déclencheur de l'incident : dot plus gros et coloré. */
-  trigger?: boolean;
-}
-
-export interface PlaybookStep {
-  id: string;
-  title: string;
-  description: string;
-}
-
-export interface AiSummaryData {
-  /** 1-2 phrases. */
-  happened: string;
-  /** Une ligne. */
-  impact: string;
-  exposed: { bucket: string; objects: number; window: string };
-}
-
-export interface IncidentDetailData {
-  incident: Incident;
-  summary: AiSummaryData;
-  timeline: TimelineEvent[];
-  reasoning: string[];
-  playbook: PlaybookStep[];
-}
-
-/* Démo : incident inc-4821. Cohérent avec le feed du dashboard
-   (détecté à 03:42:17 UTC, source GitHub acme-corp/api-gateway, IP 185.220.101.34). */
-export const INCIDENT_4821: IncidentDetailData = {
-  incident: {
-    id: "inc-4821",
-    severity: "critical",
-    title: "Clé d'accès AWS exposée dans un commit public",
-    detectedAt: "2026-11-01T03:42:17Z",
-    source: { service: "github", name: "acme-corp/api-gateway" },
-    ip: "185.220.101.34",
-  },
-
+/** Clé AWS exposée dans un commit public (GitHub → AWS). */
+export const INC_4821: IncidentBody = {
   summary: {
     happened:
       "Une clé d'accès AWS de l'utilisateur IAM deploy-bot a été poussée dans un commit public de acme-corp/api-gateway à 03:41 UTC. Six minutes plus tard, elle a été utilisée depuis 185.220.101.34, un nœud de sortie Tor.",
     impact:
       "Accès en lecture et écriture à la production : traitez les données du bucket comme exfiltrées.",
-    exposed: { bucket: "s3://acme-prod-uploads", objects: 214, window: "3 min" },
+    exposed: {
+      heading: "Données exposées",
+      lines: ["s3://acme-prod-uploads", "214 objets lus en 3 min"],
+    },
   },
 
   timeline: [
@@ -126,8 +86,4 @@ export const INCIDENT_4821: IncidentDetailData = {
         "Purgez le secret de l'historique Git, activez la push protection GitHub et documentez la cause racine.",
     },
   ],
-};
-
-export const INCIDENT_DETAILS: Record<string, IncidentDetailData> = {
-  [INCIDENT_4821.incident.id]: INCIDENT_4821,
 };

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { IncidentDetail } from "@/components/incident/IncidentDetail";
-import { INCIDENT_DETAILS } from "@/lib/demo/incident-4821";
+import { INCIDENT_DETAILS } from "@/lib/demo/incidents";
 
 export const dynamicParams = false;
 
@@ -17,5 +17,6 @@ export function generateMetadata({ params }: { params: { id: string } }): Metada
 export default function IncidentPage({ params }: { params: { id: string } }) {
   const data = INCIDENT_DETAILS[params.id];
   if (!data) notFound();
-  return <IncidentDetail data={data} />;
+  // key : le statut et les étapes cochées ne doivent pas passer d'un incident à l'autre.
+  return <IncidentDetail key={data.incident.id} data={data} />;
 }

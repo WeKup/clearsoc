@@ -5,7 +5,7 @@ import { AiSummary } from "@/components/molecules/AiSummary";
 import { Playbook } from "@/components/molecules/Playbook";
 import { ReasoningCard } from "@/components/molecules/ReasoningCard";
 import { Timeline } from "@/components/molecules/Timeline";
-import type { IncidentDetailData } from "@/lib/demo/incident-4821";
+import type { IncidentDetailData } from "@/lib/demo/incidents";
 import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 import { IncidentHeader } from "./IncidentHeader";
 
@@ -27,7 +27,7 @@ export function IncidentDetail({ data }: { data: IncidentDetailData }) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[65fr_35fr] lg:items-start lg:gap-x-8">
         <div className="flex min-w-0 flex-col gap-6">
           <motion.div {...section(1)}>
-            <AiSummary summary={data.summary} />
+            <AiSummary summary={data.summary} severity={data.incident.severity} />
           </motion.div>
           <Timeline events={data.timeline} startIndex={3} />
         </div>

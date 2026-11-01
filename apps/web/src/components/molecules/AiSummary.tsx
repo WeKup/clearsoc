@@ -1,12 +1,21 @@
 import { Sparkles, TriangleAlert } from "lucide-react";
-import type { AiSummaryData } from "@/lib/demo/incident-4821";
+import type { AiSummaryData } from "@/lib/demo/incidents";
+import type { Severity } from "@/lib/severity";
+
+/** Teinte de la ligne d'impact : suit la sévérité de l'incident. */
+const IMPACT_TONE: Record<Severity, string> = {
+  critical: "bg-severity-critical/[0.06] text-severity-critical",
+  warning: "bg-severity-warning/[0.06] text-severity-warning",
+  info: "bg-severity-info/[0.06] text-severity-info",
+  safe: "bg-severity-safe/[0.06] text-severity-safe",
+};
 
 /**
  * Résumé généré par l'IA, structuré comme un brief : ce qui s'est passé, l'impact,
  * les données exposées. Séparé par l'espacement uniquement (pas de bordures) ;
  * le fond légèrement différencié distingue le contenu IA du reste de la page.
  */
-export function AiSummary({ summary }: { summary: AiSummaryData }) {
+export function AiSummary({ summary, severity }: { summary: AiSummaryData; severity: Severity }) {
   const { happened, impact, exposed } = summary;
 
   return (
@@ -36,7 +45,9 @@ export function AiSummary({ summary }: { summary: AiSummaryData }) {
         <h3 className="text-caption font-medium uppercase tracking-wide text-fg-secondary">
           Impact
         </h3>
-        <p className="flex items-start gap-2 rounded-control bg-severity-critical/[0.06] px-3 py-2 text-body-sm leading-[1.6] text-severity-critical">
+        <p
+          className={`flex items-start gap-2 rounded-control px-3 py-2 text-body-sm leading-[1.6] ${IMPACT_TONE[severity]}`}
+        >
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           {impact}
         </p>
@@ -44,20 +55,15 @@ export function AiSummary({ summary }: { summary: AiSummaryData }) {
 
       <div className="flex flex-col gap-2">
         <h3 className="text-caption font-medium uppercase tracking-wide text-fg-secondary">
-          Données exposées
+          {exposed.heading}
         </h3>
-        <dl className="flex flex-col gap-1 rounded-control bg-bg-well px-3 py-2 font-mono text-body-sm">
-          <div className="flex flex-wrap gap-x-3">
-            <dt className="sr-only">Bucket</dt>
-            <dd className="text-fg">{exposed.bucket}</dd>
-          </div>
-          <div className="flex flex-wrap gap-x-3">
-            <dt className="sr-only">Objets lus</dt>
-            <dd className="text-fg-secondary">
-              {exposed.objects} objets lus en {exposed.window}
-            </dd>
-          </div>
-        </dl>
+        <ul className="flex flex-col gap-1 rounded-control bg-bg-well px-3 py-2 font-mono text-body-sm">
+          {exposed.lines.map((line, i) => (
+            <li key={line} className={i === 0 ? "text-fg" : "text-fg-secondary"}>
+              {line}
+            </li>
+          ))}
+        </ul>
       </div>
     </section>
   );

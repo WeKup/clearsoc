@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/cn";
-import type { PlaybookStep } from "@/lib/demo/incident-4821";
+import type { PlaybookStep } from "@/lib/demo/incidents";
 
 /** Étapes recommandées, cochables. L'état est local (démo) : pas de persistance. */
 export function Playbook({ steps }: { steps: PlaybookStep[] }) {
