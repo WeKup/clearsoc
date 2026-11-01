@@ -74,7 +74,7 @@ export function AttackMap() {
         <FilterGroup label="Sévérité" options={SEVERITIES} value={severity} onChange={setSeverity} />
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,40%)] gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:grid-rows-1">
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,40%)] gap-4 lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-1">
         <div className="min-h-0 min-w-0">
           <AttackCanvas
             attacks={attacks}

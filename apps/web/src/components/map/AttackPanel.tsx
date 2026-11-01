@@ -63,7 +63,10 @@ export function AttackPanel({ attacks, highlightedId, activeIds, onHighlight }: 
               ) : null}
               <div className="relative flex items-center justify-between gap-2">
                 <SeverityBadge severity={attack.severity} />
-                <time dateTime={attack.at} className="font-mono text-caption text-fg-muted">
+                <time
+                  dateTime={attack.at}
+                  className="shrink-0 whitespace-nowrap font-mono text-caption text-fg-muted"
+                >
                   {formatTimestampUtc(attack.at)}
                 </time>
               </div>

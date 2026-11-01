@@ -20,9 +20,18 @@ const DOT_STEP = 3; // px entre deux points
 const DOT_RADIUS = 0.85;
 /** Halo diffus derrière les continents, pour donner du volume. */
 const LAND_GLOW = "rgba(255, 255, 255, 0.03)";
-/** Latitude minimale affichée : on coupe l'Antarctique. */
-const MIN_LAT = -58;
-const MAX_LAT = 80;
+/**
+ * Cadrage : hémisphère nord, de l'Amérique du Nord (Los Angeles) à l'Asie de l'Est (Pékin),
+ * centré sur 12,5°E. Le sud s'estompe en 4 paliers sous l'équateur puis disparaît à -15°.
+ */
+const VIEW_WEST = -125;
+const VIEW_EAST = 150;
+const VIEW_NORTH = 80;
+const VIEW_SOUTH = -15;
+const CENTER_LON = (VIEW_WEST + VIEW_EAST) / 2;
+/** Opacité relative des points par palier de latitude (équateur → -15°). */
+const SOUTH_FADE = [1, 0.7, 0.45, 0.2] as const;
+const SOUTH_BAND = 5; // degrés par palier sous l'équateur
 
 /**
  * Une attaque dure CYCLE ms : tracé (DRAW), impact (RIPPLE), fondu, repos.
@@ -49,21 +58,24 @@ const LAND = feature(topology, topology.objects["land"]!);
 
 export function createProjection(width: number, height: number): GeoProjection {
   const pad = 24;
-  return geoNaturalEarth1().fitExtent(
-    [
-      [pad, pad],
-      [width - pad, height - pad],
-    ],
-    {
-      type: "MultiPoint",
-      coordinates: [
-        [-180, 0],
-        [180, 0],
-        [0, MAX_LAT],
-        [0, MIN_LAT],
+  // On tourne le globe pour centrer la vue, puis on cadre sur les bornes est/ouest/nord/sud.
+  return geoNaturalEarth1()
+    .rotate([-CENTER_LON, 0])
+    .fitExtent(
+      [
+        [pad, pad],
+        [width - pad, height - pad],
       ],
-    },
-  );
+      {
+        type: "MultiPoint",
+        coordinates: [
+          [VIEW_WEST, 0],
+          [VIEW_EAST, 0],
+          [CENTER_LON, VIEW_NORTH],
+          [CENTER_LON, VIEW_SOUTH],
+        ],
+      },
+    );
 }
 
 /**
@@ -101,20 +113,26 @@ export function drawLandDots(
   ctx.fill();
   ctx.restore();
 
-  ctx.fillStyle = DOT_COLOR;
-  ctx.beginPath();
+  // Un chemin par palier de latitude : le sud s'efface progressivement.
+  const bands = SOUTH_FADE.map(() => new Path2D());
   for (let row = 0, y = DOT_STEP / 2; y < height; row++, y += DOT_STEP) {
     const shift = row % 2 ? DOT_STEP / 2 : 0;
     for (let x = DOT_STEP / 2 + shift; x < width; x += DOT_STEP) {
       const alpha = pixels[(Math.floor(y) * width + Math.floor(x)) * 4 + 3] ?? 0;
       if (alpha < 128) continue;
       const lat = projection.invert?.([x, y])?.[1];
-      if (lat === undefined || lat < MIN_LAT) continue;
-      ctx.moveTo(x + DOT_RADIUS, y);
-      ctx.arc(x, y, DOT_RADIUS, 0, Math.PI * 2);
+      if (lat === undefined || lat < VIEW_SOUTH) continue;
+      const band = lat >= 0 ? 0 : Math.min(SOUTH_FADE.length - 1, Math.floor(-lat / SOUTH_BAND) + 1);
+      bands[band]!.moveTo(x + DOT_RADIUS, y);
+      bands[band]!.arc(x, y, DOT_RADIUS, 0, Math.PI * 2);
     }
   }
-  ctx.fill();
+  ctx.fillStyle = DOT_COLOR;
+  bands.forEach((path, i) => {
+    ctx.globalAlpha = SOUTH_FADE[i] ?? 1;
+    ctx.fill(path);
+  });
+  ctx.globalAlpha = 1;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -140,8 +158,10 @@ export function buildArcs(attacks: Attack[], projection: GeoProjection): ArcGeom
     const to = projection([...attack.target.coords] as [number, number]);
     if (!from || !to) return;
     const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    // Arc bombé vers le haut : le point de contrôle monte d'environ 28 % de la distance.
-    const control: Point = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 - distance * 0.28];
+    // Arc bombé vers le haut : le point de contrôle monte d'environ 28 % de la distance,
+    // avec un minimum pour que les trajets courts (Europe) gardent une vraie courbe.
+    const lift = Math.max(distance * 0.28, 36);
+    const control: Point = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 - lift];
     arcs.push({ attack, from, control, to, color: SEVERITY_HEX[attack.severity], index });
   });
   return arcs;
@@ -287,7 +307,10 @@ function drawLabel(
 ): void {
   const padX = 6;
   const padY = 2;
-  const w = ctx.measureText(text).width + padX * 2;
+  // Pastille verte (4 px) devant le nom : un point qu'on défend, comme un StatusDot "online".
+  const dot = 4;
+  const dotGap = 6;
+  const w = dot + dotGap + ctx.measureText(text).width + padX * 2;
   const h = 11 + padY * 2 + 2;
   const left = alignRight ? x - w : x;
   ctx.globalAlpha = 1;
@@ -296,9 +319,17 @@ function drawLabel(
   if (typeof ctx.roundRect === "function") ctx.roundRect(left, y - h / 2, w, h, 4);
   else ctx.rect(left, y - h / 2, w, h);
   ctx.fill();
+
+  ctx.save();
+  ctx.fillStyle = SEVERITY_HEX.safe;
+  ctx.shadowColor = SEVERITY_HEX.safe;
+  ctx.shadowBlur = 6;
+  fillCircle(ctx, left + padX + dot / 2, y, dot / 2);
+  ctx.restore();
+
   ctx.fillStyle = "rgba(250, 250, 250, 0.75)";
   ctx.textAlign = "left";
-  ctx.fillText(text, left + padX, y + 0.5);
+  ctx.fillText(text, left + padX + dot + dotGap, y + 0.5);
 }
 
 export function drawFrame(ctx: CanvasRenderingContext2D, now: number, state: FrameState): void {
@@ -343,7 +374,12 @@ export function drawFrame(ctx: CanvasRenderingContext2D, now: number, state: Fra
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = arc.color;
       ctx.lineWidth = highlighted ? 3 : 2;
+      // Glow à la couleur de la sévérité (plus marqué pour un critique).
+      ctx.save();
+      ctx.shadowColor = arc.color;
+      ctx.shadowBlur = arc.attack.severity === "critical" ? 16 : 8;
       strokeArc(ctx, arc, progress);
+      ctx.restore();
       ctx.fillStyle = arc.color;
       fillCircle(ctx, arc.from[0], arc.from[1], highlighted ? 4 : 3);
     }
