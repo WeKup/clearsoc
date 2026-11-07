@@ -4,12 +4,14 @@ version = "0.1.0"
 description = "ClearSOC — Redis Streams (consumer groups) et notifications pub/sub"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "clearsoc-db",
     "clearsoc-shared",
     "redis>=8.1.0",
 ]
 
 [tool.uv.sources]
 clearsoc-shared = { workspace = true }
+clearsoc-db = { workspace = true }
 
 [build-system]
 requires = ["uv_build>=0.13.6,<0.14"]

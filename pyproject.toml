@@ -54,7 +54,7 @@ select = [
 [tool.ruff.lint.isort]
 known-first-party = [
   "clearsoc_shared", "clearsoc_db", "clearsoc_queue", "clearsoc_connectors",
-  "clearsoc_api", "clearsoc_agents", "scripts", "conftest", "db_factories",
+  "clearsoc_api", "clearsoc_agents", "scripts", "infra_types", "db_factories", "queue_support",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -92,7 +92,7 @@ exclude = ["/migrations/"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "packages", "apps/api", "apps/agents"]
 # Helpers de test importables par nom (préfixés par paquet pour éviter les collisions).
-pythonpath = ["packages/db/tests"]
+pythonpath = [".", "packages/db/tests", "packages/queue/tests"]
 # importlib : plusieurs dossiers tests/ peuvent contenir des fichiers de même nom.
 addopts = [
   "--import-mode=importlib",

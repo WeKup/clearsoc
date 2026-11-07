@@ -9,7 +9,7 @@ import pytest
 import redis.asyncio as aioredis
 from redis.exceptions import AuthenticationError, ResponseError
 
-from conftest import RedisTarget
+from infra_types import RedisTarget
 
 pytestmark = pytest.mark.docker
 

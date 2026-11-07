@@ -7,10 +7,16 @@ silence : un test d'isolation sauté ne doit jamais passer pour un test réussi.
 Pour lancer le reste sans Docker : `uv run pytest -m "not docker"`.
 """
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+import asyncio
+from collections.abc import AsyncIterator, Iterator
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from clearsoc_db import migrate
+from clearsoc_db.roles import APP_ROLE, MAINTENANCE_ROLE, enable_login, role_url
+from clearsoc_db.session import create_engine, create_sessionmaker
+from infra_types import DatabaseUrls, RedisTarget
 
 POSTGRES_IMAGE = "pgvector/pgvector:pg16"
 REDIS_IMAGE = "redis:7-alpine"
@@ -47,13 +53,6 @@ def postgres_url() -> Iterator[str]:
         yield pg.get_connection_url()
 
 
-@dataclass(frozen=True)
-class RedisTarget:
-    host: str
-    port: int
-    password: str
-
-
 @pytest.fixture(scope="session")
 def redis_target() -> Iterator[RedisTarget]:
     """Redis 7 jetable, avec mot de passe obligatoire (comme en production)."""
@@ -66,3 +65,34 @@ def redis_target() -> Iterator[RedisTarget]:
             port=int(redis.get_exposed_port(6379)),
             password=TEST_PASSWORD,
         )
+
+
+# --- Base migrée et accès par les vrais rôles (partagés par les suites db et queue) ---
+
+# Mots de passe de test, propres au conteneur jetable.
+APP_PASSWORD = "test-only-app-password-0123456789"  # noqa: S105
+MAINTENANCE_PASSWORD = "test-only-maintenance-password-0123"  # noqa: S105
+
+
+@pytest.fixture(scope="session")
+def db_urls(postgres_url: str) -> DatabaseUrls:
+    migrate.upgrade(postgres_url)
+
+    async def _enable() -> None:
+        await enable_login(postgres_url, APP_ROLE, APP_PASSWORD)
+        await enable_login(postgres_url, MAINTENANCE_ROLE, MAINTENANCE_PASSWORD)
+
+    asyncio.run(_enable())
+    return DatabaseUrls(
+        admin=postgres_url,
+        app=role_url(postgres_url, APP_ROLE, APP_PASSWORD),
+        maintenance=role_url(postgres_url, MAINTENANCE_ROLE, MAINTENANCE_PASSWORD),
+    )
+
+
+@pytest.fixture
+async def app_sessions(db_urls: DatabaseUrls) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions du rôle applicatif (celui de l'API et des agents)."""
+    engine = create_engine(db_urls.app, pool_size=10, max_overflow=10)
+    yield create_sessionmaker(engine)
+    await engine.dispose()

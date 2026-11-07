@@ -170,3 +170,22 @@ Les corrections issues de la revue (RLS sur `users`, bridage du rôle de mainten
 
 - **2.5** : le test d'équivalence de temps entre les réponses 401 du webhook est marqué `@pytest.mark.timing` et exclu de la suite par défaut (`-m "not timing"`), pour éviter les échecs aléatoires. On le lance avec `uv run pytest -m timing`.
 - **2.1 / 3.5** : captures visuelles de référence avec Playwright (viewport fixe, données de démo, animations neutralisées), comparées automatiquement.
+
+## Étape 2.4 — OCSF et file Redis (2026-11-07)
+
+**OCSF** (`clearsoc_shared/ocsf.py`)
+- Sous-ensemble de la spec + `finding` (titre, types, CVSS, CVE), que les règles de l'étape 2.6 liront (R-VULN-*). Aucun champ inconnu n'est accepté.
+- **Bornes** : 32 Ko par événement, profondeur 6, 64 clés par objet, 512 valeurs, chaînes de 2 048 caractères (2 000 pour `message`, 256 pour les noms), pas de caractère de contrôle dans les identifiants, date ISO avec fuseau obligatoire (pas d'epoch). Le contrôle est itératif : une imbrication de 100 000 niveaux est rejetée proprement, sans `RecursionError`. Pour du JSON brut, la taille est vérifiée avant le décodage.
+- **Une erreur ne recopie jamais la valeur fautive, ni même les clés inconnues** (elles viennent de données hostiles et peuvent être un secret). Défaut trouvé par un test : le premier jet nommait la clé dans le chemin d'erreur. `OcsfValidationError.problems` ne cite que des champs du schéma.
+
+**File Redis** (`clearsoc_queue/streams.py`)
+- **Un message ne contient que des identifiants** : `organization_id`, `raw_event_id`, `alert_id` (second flux), `schema_version`. Aucun payload, aucune credential. Le consumer relit la donnée dans Postgres sous RLS. Un champ en plus est refusé à la publication comme à la lecture. Un test garde la liste exacte des champs : en ajouter un fait échouer le test et impose une revue.
+- **Idempotence** : clé métier `org:raw_event:alert`, indépendante de l'id d'entrée Redis (elle couvre aussi une double publication). Verrou à bail contre deux consumers simultanés, puis marqueur « traité » (TTL 7 jours, comme `raw_events`) posé après le handler et avant l'ACK.
+  - **Limite assumée** : Redis et Postgres ne forment pas une transaction. Un crash entre la fin du handler et la pose du marqueur provoque un second passage. Les handlers (2.6) doivent donc être idempotents eux-mêmes, avec `Delivery.idempotency_key` / `dedupe_hash` en clé d'unicité en base. Le marqueur évite le travail inutile, il ne remplace pas la contrainte.
+- **Reprise** : XAUTOCLAIM des entrées inactives depuis `min_idle_ms`. Compteur de livraisons de Redis (un message qui fait planter le processus compte aussi). Au-delà de `max_deliveries` : dead letter. Un message mal formé, un `PermanentFailure` ou un `OcsfValidationError` partent en dead letter dès la première fois. La raison conserve le type de l'exception, jamais son texte. Une entrée mal formée n'est pas copiée dans le dead letter (seul son id l'est).
+- **MAXLEN** (100 000 par défaut, tronquage approximatif). Un avertissement est émis quand les messages **non lus** atteignent 80 % de la limite (vérifié toutes les 30 s par le consumer), avec la commande de rejeu dans le message. Les entrées en attente tronquées sont signalées puis retirées de la liste d'attente, sans faire planter le consumer.
+- **Rejeu** : `python -m clearsoc_queue.replay --organization-id <uuid> --since <date>` (`--until`, `--all`, `--dry-run`). Par défaut, republie les `raw_events` **sans alerte**. Le rejeu attend que le retard du consumer retombe sous 50 % de MAXLEN avant chaque lot, sinon il tronquerait ce qu'il vient de republier. Il s'arrête avec un message clair si le consumer n'avance plus.
+  - **Limite** : un rejeu par organisation, car la RLS interdit à l'application de lister plusieurs organisations. C'est voulu. Les identifiants à rejouer se trouvent dans les logs d'ingestion ou en base.
+- **Notifications** (`pubsub.py`) : un canal par organisation, construit depuis un UUID validé. Types `incident.created`, `incident.updated`, `alert.created`, avec un seul identifiant.
+
+**Tests** : les fixtures de base migrée (`db_urls`, `app_sessions`) passent dans le `conftest.py` racine pour être partagées par les suites db et queue. Les types `RedisTarget` et `DatabaseUrls` sont dans `infra_types.py` : `from conftest import …` devenait ambigu avec plusieurs conftest.
