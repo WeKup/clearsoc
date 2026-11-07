@@ -1,0 +1,99 @@
+"""Attaques tracées sur la carte (D-16) : quelles alertes, quel type, d'où, vers où.
+
+Une alerte devient une attaque si, et seulement si :
+- elle est critique ou warning ;
+- son type se déduit de l'OCSF : échec d'authentification ou R-BRUTEFORCE → `brute-force`,
+  finding `ddos` → `ddos`, finding `recon` → `scan`, finding `api-abuse` → `api-abuse` ;
+- son IP d'origine est **publique**. Exception : les blocs de documentation RFC 5737
+  (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24), admis pour les sources de démo seulement ;
+- son origine est localisée : par l'événement lui-même (`src_endpoint.geo`, le simulateur la
+  fournit), sinon par le géolocaliseur branché en 3.3 ;
+- la région de la source est dans la table statique (`clearsoc_shared.regions`).
+
+Il manque un élément : pas d'attaque, sans erreur. Une ligne fausse sur la carte serait pire
+qu'une ligne absente.
+"""
+
+import ipaddress
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from clearsoc_agents.rules import R_BRUTEFORCE, has_finding_type, is_auth_failure
+from clearsoc_agents.text import bounded
+from clearsoc_shared.enums import AttackType, Severity
+from clearsoc_shared.ocsf import FindingType, OcsfEvent
+
+LABEL_MAX = 64
+
+DEFAULT_LABELS = {
+    AttackType.BRUTE_FORCE: "Brute force",
+    AttackType.SCAN: "Scan",
+    AttackType.DDOS: "DDoS",
+    AttackType.API_ABUSE: "Abus API",
+}
+
+_DOCUMENTATION_NETWORKS = tuple(
+    ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")
+)
+
+
+@dataclass(frozen=True)
+class GeoPoint:
+    country_code: str
+    country_name: str
+    lon: float
+    lat: float
+
+
+# IP → localisation, ou None. Branché sur la base .mmdb locale en 3.3.
+Geolocator = Callable[[str], Awaitable[GeoPoint | None]]
+
+
+async def no_geolocation(ip: str) -> GeoPoint | None:
+    return None
+
+
+def attack_type(event: OcsfEvent, rule_ids: list[str] | tuple[str, ...]) -> AttackType | None:
+    if R_BRUTEFORCE in rule_ids or is_auth_failure(event):
+        return AttackType.BRUTE_FORCE
+    if has_finding_type(event, FindingType.DDOS):
+        return AttackType.DDOS
+    if has_finding_type(event, FindingType.RECON):
+        return AttackType.SCAN
+    if has_finding_type(event, FindingType.API_ABUSE):
+        return AttackType.API_ABUSE
+    return None
+
+
+def is_mappable_ip(ip: str, *, demo: bool) -> bool:
+    """Publique, ou de documentation (RFC 5737) pour une source de démo. Jamais privée,
+    réservée, de bouclage, de lien local ni multicast."""
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    # `is_global` vaut True pour le multicast (224.0.0.0/4) : à exclure explicitement.
+    if address.is_global and not address.is_multicast:
+        return True
+    return demo and any(address in network for network in _DOCUMENTATION_NETWORKS)
+
+
+def is_mappable_severity(severity: str) -> bool:
+    return severity in (Severity.CRITICAL.value, Severity.WARNING.value)
+
+
+def origin_from_event(event: OcsfEvent) -> GeoPoint | None:
+    geo = event.src_endpoint.geo if event.src_endpoint is not None else None
+    if geo is None or geo.country_code is None or geo.lat is None or geo.lon is None:
+        return None
+    return GeoPoint(
+        country_code=geo.country_code,
+        country_name=geo.country_name or geo.country_code,
+        lon=geo.lon,
+        lat=geo.lat,
+    )
+
+
+def label_for(event: OcsfEvent, kind: AttackType) -> str:
+    title = event.finding.title if event.finding is not None else None
+    return bounded(title, LABEL_MAX) if title else DEFAULT_LABELS[kind]

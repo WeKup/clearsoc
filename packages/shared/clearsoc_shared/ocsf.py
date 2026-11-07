@@ -104,6 +104,10 @@ class FindingType(StrEnum):
 
     SECRET_EXPOSED = "secret-exposed"  # noqa: S105 - un type de finding, pas un secret
     PUBLIC_EXPOSURE = "public-exposure"
+    # Placent une attaque sur la carte (D-16) ; ne changent pas la sévérité.
+    RECON = "recon"
+    DDOS = "ddos"
+    API_ABUSE = "api-abuse"
 
 
 class OcsfValidationError(ValueError):

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agents_support import (
     T0,
+    CrashBeforeDoneMarker,
     alerts_of,
     auth_failure,
     classified_messages,
@@ -30,23 +31,6 @@ from clearsoc_agents.triage import TriageAgent
 from clearsoc_queue.streams import STREAM_RAW_EVENTS, dead_letter_stream
 
 pytestmark = pytest.mark.docker
-
-
-class CrashBeforeDoneMarker:
-    """Client Redis qui « meurt » au moment de poser le marqueur « traité »."""
-
-    def __init__(self, redis: aioredis.Redis) -> None:
-        self._redis = redis
-        self.crashes = 0
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._redis, name)
-
-    async def set(self, key: str, *args: Any, **kwargs: Any) -> Any:
-        if key.startswith("idem:done:"):
-            self.crashes += 1
-            raise RedisConnectionError("crash simulé avant le marqueur")
-        return await self._redis.set(key, *args, **kwargs)
 
 
 async def _crash_then_recover(triage: TriageAgent, redis: aioredis.Redis) -> CrashBeforeDoneMarker:

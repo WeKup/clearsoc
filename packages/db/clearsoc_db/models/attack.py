@@ -3,7 +3,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, Text
+from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Index, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -25,6 +25,13 @@ class Attack(TenantMixin, Base):
             ["incidents.organization_id", "incidents.id"],
             ondelete="SET NULL (incident_id)",
         ),
+        ForeignKeyConstraint(
+            ["organization_id", "alert_id"],
+            ["alerts.organization_id", "alerts.id"],
+            ondelete="SET NULL (alert_id)",
+        ),
+        # Une attaque par alerte au plus : rejouer l'alerte n'en trace pas une seconde.
+        UniqueConstraint("organization_id", "alert_id"),
         Index("ix_attacks_at", "organization_id", "at"),
         enum_check("attack_type", AttackType),
         enum_check("severity", AttackSeverity),
@@ -39,6 +46,7 @@ class Attack(TenantMixin, Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
     source_id: Mapped[uuid.UUID]
     incident_id: Mapped[uuid.UUID | None]
+    alert_id: Mapped[uuid.UUID | None]
     ip: Mapped[str] = mapped_column(INET)
     country_name: Mapped[str] = mapped_column(Text)
     country_code: Mapped[str] = mapped_column(Text)

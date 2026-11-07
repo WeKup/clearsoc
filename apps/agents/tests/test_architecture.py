@@ -105,11 +105,71 @@ def test_no_agent_file_names_a_source() -> None:
     assert offenders == {}
 
 
+# Seule exception : l'Analyst recopie le service de la source dans la chronologie de l'incident
+# (`incident_timeline.source_service`, affiché par le front). Il le LIT, il ne le COMPARE
+# jamais : vérifié par `service_decisions`.
+SERVICE_DISPLAY_ONLY = {AGENTS / "analyst.py"}
+
+
+def service_decisions(tree: ast.AST) -> list[str]:
+    """Le service utilisé pour décider : comparaison, `match`, condition, clé de dictionnaire."""
+    found = []
+    for node in ast.walk(tree):
+        tested: list[ast.AST] = []
+        if isinstance(node, ast.Compare):
+            tested = [node.left, *node.comparators]
+        elif isinstance(node, ast.Match):
+            tested = [node.subject]
+        elif isinstance(node, ast.If | ast.While | ast.IfExp):
+            tested = [node.test]
+        elif isinstance(node, ast.Subscript):
+            tested = [node.slice]
+        for part in tested:
+            if any(
+                isinstance(n, ast.Attribute) and n.attr in {"service", "product"}
+                for n in ast.walk(part)
+            ):
+                found.append(type(node).__name__)
+    return found
+
+
+def test_service_decision_detector_finds_what_it_looks_for() -> None:
+    assert service_decisions(ast.parse("if source.service == 'x': pass")) == ["If", "Compare"]
+    assert service_decisions(ast.parse("rules[source.service]")) == ["Subscript"]
+    assert service_decisions(ast.parse("match row.service:\n    case _: pass")) == ["Match"]
+    assert service_decisions(ast.parse("Timeline(source_service=source.service)")) == []
+
+
 def test_no_agent_logic_reads_the_source_service() -> None:
     offenders = {
-        str(p.relative_to(ROOT)): reads for p in AGENT_FILES if (reads := service_reads(_tree(p)))
+        str(p.relative_to(ROOT)): reads
+        for p in AGENT_FILES
+        if p not in SERVICE_DISPLAY_ONLY and (reads := service_reads(_tree(p)))
     }
     assert offenders == {}
+
+
+def test_the_service_is_only_copied_for_display_never_used_to_decide() -> None:
+    for path in SERVICE_DISPLAY_ONLY:
+        tree = _tree(path)
+        assert "Service" not in service_reads(tree), path  # pas l'énumération des services
+        assert service_decisions(tree) == [], path
+
+
+# --- Purge : uniquement le rôle de maintenance ---------------------------------------
+
+
+def test_only_the_maintenance_task_purges_and_it_never_uses_the_app_url() -> None:
+    purgers = [
+        p.name
+        for p in AGENT_FILES
+        if "purge_raw_events"
+        in {getattr(n, "id", getattr(n, "attr", None)) for n in ast.walk(_tree(p))}
+    ]
+    assert purgers == ["maintenance.py"]
+    names = {getattr(n, "attr", None) for n in ast.walk(_tree(AGENTS / "maintenance.py"))}
+    assert "database_maintenance_url" in names
+    assert "database_url" not in names
 
 
 # --- 2. Exécution de code ou de commandes -------------------------------------------

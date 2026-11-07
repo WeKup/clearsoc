@@ -39,6 +39,24 @@ async def find_webhook_source(
     )
 
 
+@dataclass(frozen=True)
+class PollableSource:
+    organization_id: uuid.UUID
+    source_id: uuid.UUID
+
+
+async def list_pollable_sources(session: AsyncSession) -> list[PollableSource]:
+    """Les sources actives et réelles de TOUTES les organisations, sans autre information.
+
+    Passe par la fonction SECURITY DEFINER `poller_list_sources` (migration 0006) : la RLS
+    interdit au rôle applicatif de lister plusieurs organisations. Seuls les identifiants
+    sortent ; tout le reste se relit ensuite sous la RLS de l'organisation de la source.
+    """
+    listed = func.poller_list_sources().table_valued(column("organization_id"), column("source_id"))
+    rows = await session.execute(select(listed))
+    return [PollableSource(r.organization_id, r.source_id) for r in rows]
+
+
 async def set_source_enabled(
     sessions: async_sessionmaker[AsyncSession],
     organization_id: uuid.UUID,

@@ -37,6 +37,9 @@ class Incident(TenantMixin, CreatedAtMixin, Base):
         UniqueConstraint("organization_id", "id"),
         UniqueConstraint("organization_id", "number"),
         UniqueConstraint("organization_id", "public_id"),
+        # Un incident ouvert par une alerte porte « alert:<id> » : deux passages sur la même
+        # alerte (message rejoué) ne peuvent pas ouvrir deux incidents.
+        UniqueConstraint("organization_id", "idempotency_key"),
         ForeignKeyConstraint(
             ["organization_id", "trigger_source_id"],
             ["sources.organization_id", "sources.id"],
@@ -44,6 +47,7 @@ class Incident(TenantMixin, CreatedAtMixin, Base):
         ),
         Index("ix_incidents_feed", "organization_id", "severity", "status"),
         Index("ix_incidents_created_at", "organization_id", "created_at"),
+        Index("ix_incidents_last_seen", "organization_id", "last_seen"),
         enum_check("severity", Severity),
         enum_check("status", IncidentStatus),
         enum_check("origin", IncidentOrigin),
@@ -73,6 +77,7 @@ class Incident(TenantMixin, CreatedAtMixin, Base):
     last_seen: Mapped[datetime]
     # Source de l'événement déclencheur : c'est elle que le feed affiche.
     trigger_source_id: Mapped[uuid.UUID | None]
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
     # Réservé à la recherche par similarité (phase 2) : rien n'est généré en Phase 1 (D-24).
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
 
@@ -90,6 +95,8 @@ class IncidentAlert(TenantMixin, Base):
             ["alerts.organization_id", "alerts.id"],
             ondelete="CASCADE",
         ),
+        # Une alerte appartient à un seul incident.
+        UniqueConstraint("organization_id", "alert_id"),
     )
 
     incident_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
@@ -137,6 +144,8 @@ class IncidentEntity(TenantMixin, Base):
             ondelete="CASCADE",
         ),
         UniqueConstraint("incident_id", "kind", "value"),
+        # Corrélation : les incidents qui partagent une IP ou une ressource.
+        Index("ix_incident_entities_lookup", "organization_id", "kind", "value"),
         enum_check("kind", EntityKind),
     )
 

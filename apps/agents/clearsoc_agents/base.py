@@ -67,10 +67,24 @@ def consumer_name(agent: str) -> str:
     return f"{socket.gethostname()}-{os.getpid()}-{agent}"
 
 
+async def sleep_until_stopped(stop: asyncio.Event, seconds: float) -> bool:
+    """Attend `seconds`, ou moins si l'arrêt est demandé.
+
+    Renvoie True si l'arrêt a interrompu l'attente.
+    """
+    try:
+        await asyncio.wait_for(stop.wait(), timeout=seconds)
+    except TimeoutError:
+        return False
+    return True
+
+
 class BaseAgent(ABC):
     name: ClassVar[str]
     stream: ClassVar[str]
     group: ClassVar[str]
+    # False : agent prévu (stub), que le runner ne lance pas.
+    enabled: ClassVar[bool] = True
 
     def __init__(self, *, retry: RetryPolicy | None = None) -> None:
         self.retry = retry or RetryPolicy()

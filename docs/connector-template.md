@@ -83,6 +83,8 @@ Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit
 
 Un événement qui ne correspond à aucune règle devient une alerte `info`. Une vulnérabilité sans `cvss_score` reste `info` : ne pas inventer de score.
 
+**Ce qui place une attaque sur la carte** (Analyst, D-16) : une alerte critique ou warning, avec une IP source publique, dont le type se lit dans l'OCSF. Échec d'authentification (`class_uid = 3002`, `status_id = 2`) ou R-BRUTEFORCE → brute force ; `finding.types` contenant `recon` → scan, `ddos` → DDoS, `api-abuse` → abus d'API. L'origine vient de `src_endpoint.geo` si le connecteur la connaît, sinon de la géolocalisation locale (3.3). La cible est la région de la source (`sources.region`, table `clearsoc_shared/regions.py`).
+
 ## 5. Types d'événements : 5 au minimum
 
 Chaque connecteur couvre au moins 5 types d'événements, chacun avec son `event_type` (`<service>.<objet>.<action>`, minuscules) et sa fixture. Exemple GitHub (D-12) : secret détecté, secret résolu ou révoqué, alerte Dependabot ouverte, alerte Dependabot corrigée ou ignorée, événement d'audit log.

@@ -30,6 +30,8 @@ APP_ROLE = "clearsoc_app"
 MAINTENANCE_ROLE = "clearsoc_maintenance"
 AUTH_ROLE = "clearsoc_auth"
 INGEST_ROLE = "clearsoc_ingest"
+# Propriétaire de `poller_list_sources` (0006). Ne se connecte jamais.
+POLLER_ROLE = "clearsoc_poller"
 # Rôles qui reçoivent un droit de connexion (clearsoc_auth n'en a jamais).
 ROLES = (APP_ROLE, MAINTENANCE_ROLE)
 

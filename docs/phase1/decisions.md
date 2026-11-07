@@ -294,7 +294,7 @@ Les corrections issues de la revue (RLS sur `users`, bridage du rôle de mainten
 
 L'étape déborde (R-5). Elle est coupée en deux, avec un arrêt entre les deux :
 - **2.6a** (faite) : `BaseAgent`, `rules.py`, Triage, déduplication D-3, compteur de brute force, tests d'architecture ;
-- **2.6b** (à faire) : Analyst, corrélation, incidents (séquence, timeline, `incident_entities`, journal), attaques D-16, stubs, `poller.py`, `maintenance.py`, `runner.py`.
+- **2.6b** (faite) : Analyst, corrélation, incidents (séquence, timeline, `incident_entities`, journal), attaques D-16, stubs, `poller.py`, `maintenance.py`, `runner.py`.
 
 ## Étape 2.6a — Règles, Triage, déduplication (2026-11-07)
 
@@ -308,7 +308,7 @@ L'étape déborde (R-5). Elle est coupée en deux, avec un arrêt entre les deux
 - **Ordre** : R-SECRET-EXPOSED > R-VULN-CRITICAL > **R-VULN-HIGH** > R-SOURCE-HIGH > **R-PUBLIC-EXPOSURE** > R-BRUTEFORCE > info.
   - R-VULN-HIGH suit R-VULN-CRITICAL, puisque les deux s'excluent.
   - R-PUBLIC-EXPOSURE passe après R-SOURCE-HIGH : une exposition que la source juge elle-même élevée reste critique.
-  - **À valider** : la place des deux règles ajoutées, que D-2 ne fixait pas.
+  - **Validé par Maxime (2026-11-07)**, avec un test de propriété (voir 2.6b).
 - Toutes les règles qui correspondent sont gardées dans `alerts.rule_ids`, par ordre de priorité. Ce seront les **seules** raisons possibles d'un incident.
 - Les bornes : CVSS ≥ 9 (R-VULN-CRITICAL), 7 ≤ CVSS < 9 (R-VULN-HIGH), `severity_id` ≥ 4, « plus de 10 » = 11 et plus, fenêtre de 5 minutes **incluse** (un échec à t − 300 s compte, un échec à t − 300,001 s non). Une vulnérabilité sans score reste `info`.
 - **Tests** : un fichier par règle (positif, négatif, limite), plus `test_priority.py` (ordre, premier gagnant, toutes gardées, I-7). La **règle d'or est aussi testée par le comportement** : pour chaque événement d'exemple, remplacer le service par chacun des quatre services ne change pas la classification.
@@ -327,7 +327,7 @@ L'étape déborde (R-5). Elle est coupée en deux, avec un arrêt entre les deux
   - Sévérité et règles restent celles de la création.
 - **Suppression** : un `Suppressor` (organisation, événement, classification) → identifiant de règle ou rien. En Phase 1, `no_suppression`. Une alerte supprimée est écrite avec `suppressed_by` renseigné, mais pas publiée (testé avec un faux suppresseur).
 - **Émission** : `INSERT … ON CONFLICT (organization_id, dedupe_hash)`. Un vrai doublon (même fait, autre raw_event) n'est ni réécrit ni republié : il n'y a pas de compteur d'occurrences sur les alertes ordinaires. Les alertes `info` sont écrites et publiées.
-  - **À trancher en 2.6b** : une alerte `info` ouvre-t-elle un incident ? La démo en a un (inc-4806). Mais un backfill Dependabot de 200 alertes faibles donnerait alors 200 incidents dans le feed. Ma recommandation : une alerte `info` n'ouvre **pas** d'incident, elle s'ajoute à un incident corrélé s'il existe.
+  - Une alerte `info` n'ouvre pas d'incident : tranché en 2.6b, voir ci-dessous.
 - **D-3** : `dedupe_hash = SHA-256(JSON[version, org, source, class_uid, activity_id, IP ou « - », resource.uid ou id d'origine ou « - », tranche])`. Un tableau JSON évite toute ambiguïté de séparateur. Le numéro de version permettra de changer la formule sans collision avec l'ancienne.
 
 **Idempotence** (limite notée en 2.4)
@@ -356,3 +356,71 @@ L'étape déborde (R-5). Elle est coupée en deux, avec un arrêt entre les deux
 - **Test de 2.5 précisé** : « seul `ingest()` publie sur `raw_events` » repérait tout fichier qui *nomme* le flux, donc aussi le Triage qui ne fait que le consommer. Il cherche maintenant les appels `publish` et `xadd` vers ce flux, avec un témoin positif et un négatif.
 
 **Base (migration `0005_triage`)** : `alerts.occurred_at` (heure OCSF de l'événement, et non celle du traitement : la corrélation sur 15 minutes et un backfill de 90 jours en dépendent), `alerts.last_occurred_at`, `alerts.event_count` (≥ 1), contrainte `last_occurred_at ≥ occurred_at`, index `(organization_id, occurred_at)`.
+
+## Étape 2.6b — Analyst, corrélation, attaques, runner, poller, maintenance (2026-11-07)
+
+**Décisions de Maxime avant l'étape**
+- **Ordre des règles validé**, avec un test de propriété : sur 2 000 événements générés (Hypothesis, combinaisons improbables comprises), la règle gagnante n'a jamais une sévérité inférieure à une autre règle déclenchée. Le test passe, donc on garde « la première règle gagne ». Mutation vérifiée : sans l'exclusion des vulnérabilités dans R-SOURCE-HIGH, Hypothesis trouve un contre-exemple (vulnérabilité de CVSS 7, sévérité source « High »).
+- **Une alerte `info` n'ouvre pas d'incident.** Elle est enregistrée et publiée, et s'ajoute à un incident corrélé s'il existe, sans en relever la sévérité ni en ajouter de raison. Sinon, un backfill de 200 alertes de faible gravité donnerait 200 incidents dans le feed. Conséquence : l'incident `info` de la démo (inc-4806) ne sera pas reproduit tel quel par le simulateur.
+  - **Phase 2** : un regroupement des alertes `info` **par source** (une ligne « 37 informations sur acme-corp/infra cette semaine »), pour qu'elles restent consultables sans encombrer le feed.
+
+**Preuve « tests d'abord »** (`apps/agents/tests/analyst/test_guarantees.py`) : les tests ont été lancés contre un premier jet volontairement naïf de l'Analyst (numéro `max() + 1`, pas de verrou, corrélation sans filtre d'organisation ni de statut, pas de contrôle « alerte déjà reliée »). Résultat : **6 échecs sur 7**.
+- **Organisations, sans RLS** (Analyst en superuser) : l'alerte de B était rattachée à l'incident de A. La clé étrangère composite de 2.3 l'a bloquée par une erreur d'intégrité, mais la fusion était bien tentée.
+- **D-28** : la nouvelle alerte rejoignait l'incident résolu.
+- **Concurrence** : 20 créations simultanées donnaient des doublons de numéro (erreur d'unicité), et 10 alertes de la même IP traitées en même temps ouvraient 5 incidents.
+- **Double traitement** (crash simulé, puis appels répétés) : le second passage tentait de relier une seconde fois la même alerte.
+- **Seul succès** : « organisations, avec RLS ». La RLS suffit à elle seule. C'est pourquoi le test existe en deux versions, et la version sans RLS prouve que le code filtre aussi l'organisation lui-même.
+
+Avec le vrai code : 7/7.
+
+**Analyst** (`analyst.py`) : une transaction par alerte, sous la RLS de l'organisation du message.
+1. **Verrou de l'organisation** (`pg_advisory_xact_lock` sur `analyst:<org>`) : les analyses d'une même organisation sont sérialisées, les autres organisations ne sont pas ralenties. Sans ce verrou, deux alertes corrélées traitées en même temps ne se voient pas. Ordre des verrous fixé : celui de l'Analyst, puis celui du journal (0002), jamais l'inverse.
+2. **Idempotence en base** : une alerte appartient à un incident au plus (`incident_alerts` unique `(organization_id, alert_id)`), et l'incident ouvert par une alerte porte `idempotency_key = alert:<id>`, unique par organisation. Une alerte déjà reliée ne fait plus rien, ni écriture ni notification. Une alerte supprimée (`suppressed_by`) est ignorée.
+3. **Corrélation** (`correlation.py`) : même organisation (filtre explicite en plus de la RLS), même chaîne (réelle ou démo), même IP **ou** même ressource (`resource.uid`, sinon `resource.name`), fenêtre de 15 minutes autour de l'incident, **dans les deux sens** (un événement en retard ou issu d'un backfill rejoint un incident plus récent), jamais un incident résolu (D-28). L'acteur seul ne corrèle pas : deux actions légitimes d'un même développeur ne forment pas un incident. S'il y a plusieurs candidats, le plus récemment actif l'emporte. La ligne trouvée est verrouillée (`FOR UPDATE`).
+   - Bornes testées : 15 min pile → même incident, 15 min et 1 s → deux incidents.
+4. **Création** : numéro par `allocate_incident_number` (2.3, verrou de ligne), puis incident, lien, chronologie avec le déclencheur, entités et entrée `created` du journal (`actor_type = agent`, `actor_id = analyst`, `metadata` = alerte, règles, origine). L'origine (`live` ou `backfill`) vient du raw_event, `is_demo` de la source, `trigger_source_id` de l'alerte.
+5. **Rattachement** : compte, `first_seen` et `last_seen`, sévérité la plus haute, raisons recalculées sur les règles de **toutes** les alertes de l'incident. Ajout d'une ligne de chronologie (non déclencheur) et des entités nouvelles (sans doublon). Pas d'entrée dans le journal : l'énumération des actions (spec) n'en prévoit pas pour un ajout d'alerte.
+6. **Entités** (`incident_entities`) : acteur (`user`, rôle `actor`), IP d'origine (`ip`, rôle `source`), ressource (`resource`, rôle `target`). Si l'événement a été purgé avant l'analyse, seule l'IP de l'alerte reste.
+7. **Notification** `incident.created` ou `incident.updated` sur le canal de l'organisation, **après** la validation. Une notification perdue ne fait rien perdre : le front relit l'API.
+
+**Tout ou rien** (`test_atomicity.py`) : chaque écriture (lien, chronologie, entités, journal, attaque) est mise en échec tour à tour, **après** avoir eu lieu. Il ne reste rien, pas même le numéro d'incident consommé. Le même message, retraité, donne ensuite exactement un incident `inc-1000`, et la chaîne du journal est vérifiée intacte. La chaîne est aussi vérifiée après les créations concurrentes et dans le test de bout en bout.
+
+**Texte de base** (`incident_text.py`, remplacé en 2.7) : titre = celui de l'alerte déclencheuse ; une raison fixe par règle réellement déclenchée (`RULE_REASONS`, aucune valeur de log), 4 au plus ; résumé = titre, impact fixe par sévérité, entités concernées ; playbook vide. Un playbook générique serait du remplissage : les étapes propres à la ressource arrivent avec les templates.
+
+**Attaques (D-16)** (`attacks.py`) : une attaque par alerte au plus (`attacks.alert_id` unique), seulement si toutes ces conditions sont réunies :
+- alerte critique ou warning ;
+- type lu dans l'OCSF. Échec d'authentification ou R-BRUTEFORCE → `brute-force`. `finding.types` contenant `recon`, `ddos` ou `api-abuse` → `scan`, `ddos` ou `api-abuse`. Ces trois valeurs sont ajoutées à `FindingType` ; elles ne changent pas la sévérité ;
+- IP **publique**. Les blocs RFC 5737 sont admis pour les sources démo seulement. Jamais une IP privée, de bouclage, de lien local (dont 169.254.169.254), CGNAT ni multicast ;
+- origine connue : `src_endpoint.geo` de l'événement, qui n'est alors jamais résolue une seconde fois. Sinon, le géolocaliseur branché en 3.3 ;
+- région de la source dans la table statique `clearsoc_shared/regions.py` (22 régions AWS, 16 GCP, coordonnées de la ville). Cette table vit hors des agents parce qu'elle nomme les fournisseurs.
+
+Il manque un élément : pas d'attaque, sans erreur. Une ligne fausse sur la carte serait pire qu'une ligne absente.
+- **Défaut trouvé par les tests** : `ipaddress.ip_address("224.0.0.1").is_global` vaut `True` en Python, parce que le multicast ne figure pas dans sa liste des réseaux non globaux. Il est exclu explicitement.
+
+**Runner** (`runner.py`, `python -m clearsoc_agents.runner`) : Triage, Analyst, poller, et la purge si `DATABASE_MAINTENANCE_URL` est fournie. Les stubs (`veille.py`, `response.py`, `briefing.py`, `process()` vide, `enabled = False`) ne sont pas lancés.
+- Chaque job tourne sous `supervise`. Une exception, ou un arrêt inattendu, le fait relancer après 1 s, 2 s, 4 s… jusqu'à 60 s. Le délai repart à 1 s après une minute sans panne. Les autres jobs continuent (testé).
+- SIGTERM et SIGINT déclenchent l'arrêt. Chaque job termine ce qu'il fait, et un message non acquitté sera repris par XAUTOCLAIM. Au-delà de 30 s, les jobs qui traînent sont annulés. Les connexions sont toujours fermées et les gestionnaires de signaux d'avant rétablis (testé avec `signal.raise_signal(SIGTERM)`).
+- Le message toxique part en dead letter (2.4, retesté au niveau de l'agent).
+- Configuration (`settings.py`) : `DATABASE_URL`, `REDIS_URL`, `ENCRYPTION_KEY` obligatoires, `DATABASE_MAINTENANCE_URL` facultative et forcément différente de `DATABASE_URL`. Les URL et la clé sont masquées dans le `repr`.
+- Nommage : le runner manipule des `Job`, et non des `Service`, pour ne pas les confondre avec l'énumération des services cloud (le test d'architecture les aurait d'ailleurs confondus).
+
+**Poller** (`poller.py`)
+- **Liste des sources** : `poller_list_sources()`, fonction SECURITY DEFINER sur le modèle de `webhook_find_source` (migration 0006). Elle renvoie uniquement `(organisation, source)` des sources actives et réelles de toutes les organisations. Son propriétaire, `clearsoc_poller`, ne se connecte jamais et ne lit que 4 colonnes (`id`, `organization_id`, `enabled`, `is_demo`). Testé comme les autres fonctions : propriétaire, `search_path`, EXECUTE retiré à PUBLIC, colonnes, droits.
+  - **Limite** : le rôle applicatif, donc aussi l'API, peut obtenir les identifiants de toutes les sources de tous les clients. Ce sont des UUID aléatoires, sans nom ni secret. Un webhook exige en plus la signature HMAC. Séparer le rôle des agents de celui de l'API supprimerait cette exposition : à trancher en 3.6.
+- **Verrou par source** dans Redis (`SET NX PX`, 15 min, jeton aléatoire, libération par compare-et-supprime) : deux pollers, dans ce processus ou un autre, n'interrogent jamais la même source en même temps. Le verrou est libéré même en cas d'échec, et seul son propriétaire peut le libérer (testé).
+- **Backfill d'abord**, tant qu'il n'est pas terminé, puis poll à chaque `POLL_INTERVAL` du connecteur. La période d'un backfill déjà engagé est reprise telle quelle, sinon il repartirait de zéro à chaque tour (testé).
+- **Backoff exponentiel par source** : 1 min, 2, 4… jusqu'à 1 h, avec gigue, et remise à zéro au premier succès. Testé : 60, 120, 240, 300, 300 s avec un plafond de 300 s. Une source en échec ne bloque jamais les autres. Une source en push ou dont le connecteur n'est pas disponible est réexaminée au bout d'une heure.
+- Le poller ne lit jamais le service d'une source : le registre choisit le connecteur.
+
+**Maintenance** (`maintenance.py`) : purge horaire des `raw_events` de plus de 7 jours, **uniquement** avec `DATABASE_MAINTENANCE_URL` (rôle `clearsoc_maintenance`). Sans elle, il n'y a pas de purge, un avertissement au démarrage, et jamais de repli sur `DATABASE_URL`. Une purge lancée avec le rôle applicatif est refusée. Une purge en échec ne fait pas tomber la tâche.
+
+**Tests d'architecture** (ajouts)
+- Seule exception à la règle « aucun agent ne lit `service` » : `analyst.py`, qui recopie le service de la source dans la chronologie pour l'affichage. Un second test vérifie qu'il ne sert jamais à décider : pas de comparaison, de `match`, de condition ni de clé de dictionnaire portant sur `service`.
+- Seul `maintenance.py` appelle la purge, et il n'utilise jamais `database_url`.
+
+**Bout en bout sans API** (`test_pipeline_end_to_end.py`) : deux organisations, des événements injectés par `ingest()`, puis le Triage et l'Analyst lancés comme consumers réels sur les vrais flux. On obtient :
+- dans A, 12 échecs SSH plus une détection de la même IP par une autre source, réunis en un incident de brute force passé en critique (2 alertes, chronologie sur deux services, entités, attaque sur la carte vers Paris), et un secret exposé dans un second incident ;
+- dans B, son propre `inc-1000` ;
+- deux journaux intacts.
+
+**Base (migration `0006_analyst`)** : `incidents.idempotency_key` (unique par organisation), `incident_alerts` unique par alerte, `attacks.alert_id` (clé étrangère composite, unique), index `incident_entities (organization_id, kind, value)` et `incidents (organization_id, last_seen)`, rôle `clearsoc_poller` et fonction `poller_list_sources()`.
