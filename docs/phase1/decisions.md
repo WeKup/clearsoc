@@ -283,3 +283,76 @@ Les corrections issues de la revue (RLS sur `users`, bridage du rôle de mainten
 - Documentation OpenAPI désactivée tant que l'API n'est pas complète (Swagger en dev en 2.8).
 - La fixture `redis` passe dans le `conftest.py` racine (partagée par queue, connecteurs, API).
 - Essai manuel : `scripts/webhook_demo.py` (création d'une source de test, envoi signé, options `--replay`, `--wrong-secret`, `--stale`, recette curl + openssl dans la docstring). Vérifié de bout en bout sur une vraie pile (uvicorn + Postgres + Redis) : 202, puis 401 pour le rejeu, le mauvais secret et le timestamp périmé, et la recette curl donne 202.
+
+## Contrôle du webhook avant 2.6 (2026-11-07)
+
+- **Limite par source identique pour toute source.** Une source connue, inventée, désactivée ou un identifiant mal formé reçoivent le 429 à la même requête, et il est **identique octet pour octet** (statut, en-têtes dont `Retry-After`, corps). Le code l'était déjà : la limite est vérifiée avant toute recherche de la source, et un id inventé a son propre seau, comme un vrai.
+  - **Trou de couverture comblé** : l'ancien test ne comparait que le corps. Une mutation qui donnait un `Retry-After` différent aux sources inconnues passait inaperçue. Le nouveau test la détecte.
+- **Toutes les clés de limite expirent.** Après 200 identifiants inventés, chaque clé `ratelimit:*` a une expiration d'au plus 60 s (la fenêtre), et chaque clé de Redis en a une (anti-rejeu : 10 min), sauf le flux `raw_events`, borné par MAXLEN. Avec une fenêtre de 1 s, il ne reste plus aucune clé après 1,3 s. Une requête refusée par la limite d'IP ne crée **aucune** clé pour l'id inventé : une IP bloquée ne fait plus grossir Redis. Mutation vérifiée : sans `PEXPIRE`, les deux tests échouent.
+
+## Étape 2.6 — découpage (2026-11-07)
+
+L'étape déborde (R-5). Elle est coupée en deux, avec un arrêt entre les deux :
+- **2.6a** (faite) : `BaseAgent`, `rules.py`, Triage, déduplication D-3, compteur de brute force, tests d'architecture ;
+- **2.6b** (à faire) : Analyst, corrélation, incidents (séquence, timeline, `incident_entities`, journal), attaques D-16, stubs, `poller.py`, `maintenance.py`, `runner.py`.
+
+## Étape 2.6a — Règles, Triage, déduplication (2026-11-07)
+
+**Preuve « tests d'abord »** : les tests inter-organisations (`apps/agents/tests/triage/test_isolation.py`) ont été lancés contre un Triage qui appliquait la formule de la spec, `H(source_ip, event_type, ts/5 min)`, avec un compteur de brute force par IP seule. Résultat : **3 échecs sur 4**. Le hash était le même pour deux organisations. 6 échecs chez A plus 6 chez B déclenchaient une alerte brute force, alors qu'aucune n'atteint le seuil. Un seul échec chez B produisait une alerte, à cause de l'activité de A, ce qui révèle à B ce qui se passe chez A. Le 4ᵉ (même IP chez deux organisations = deux alertes) passait déjà, grâce à la contrainte d'unicité `(organization_id, dedupe_hash)` posée en 2.3, une seconde barrière. Avec D-3 : 4/4.
+
+**OCSF** (ajouts compatibles, tous facultatifs)
+- `status_id` (0 inconnu, 1 succès, 2 échec). Sans lui, un échec d'authentification ne se distingue pas d'une connexion réussie, et R-BRUTEFORCE ne peut rien compter.
+- Vocabulaire dans `clearsoc_shared/ocsf.py` : `OcsfCategory`, `OcsfClass`, `OcsfSeverity`, `OcsfStatus`, et `FindingType` (`secret-exposed`, `public-exposure`). OCSF laisse `finding.types` libre : ClearSOC fixe ces deux valeurs, que chaque connecteur emploie. Le tableau « ce que lisent les règles » est dans `docs/connector-template.md`.
+
+**Règles** (`apps/agents/clearsoc_agents/rules.py`) : des fonctions pures `(OcsfEvent, Signals) → bool`, sans entrée-sortie. `Signals` porte ce qui ne tient pas dans un seul événement (le compte d'échecs d'une IP), calculé avant.
+- **Ordre** : R-SECRET-EXPOSED > R-VULN-CRITICAL > **R-VULN-HIGH** > R-SOURCE-HIGH > **R-PUBLIC-EXPOSURE** > R-BRUTEFORCE > info.
+  - R-VULN-HIGH suit R-VULN-CRITICAL, puisque les deux s'excluent.
+  - R-PUBLIC-EXPOSURE passe après R-SOURCE-HIGH : une exposition que la source juge elle-même élevée reste critique.
+  - **À valider** : la place des deux règles ajoutées, que D-2 ne fixait pas.
+- Toutes les règles qui correspondent sont gardées dans `alerts.rule_ids`, par ordre de priorité. Ce seront les **seules** raisons possibles d'un incident.
+- Les bornes : CVSS ≥ 9 (R-VULN-CRITICAL), 7 ≤ CVSS < 9 (R-VULN-HIGH), `severity_id` ≥ 4, « plus de 10 » = 11 et plus, fenêtre de 5 minutes **incluse** (un échec à t − 300 s compte, un échec à t − 300,001 s non). Une vulnérabilité sans score reste `info`.
+- **Tests** : un fichier par règle (positif, négatif, limite), plus `test_priority.py` (ordre, premier gagnant, toutes gardées, I-7). La **règle d'or est aussi testée par le comportement** : pour chaque événement d'exemple, remplacer le service par chacun des quatre services ne change pas la classification.
+
+**Triage** (`triage.py`) : lecture → signaux → classification → suppression → émission.
+- **Lecture** : `raw_events.normalized` uniquement, sous la RLS de l'organisation du message. Un événement introuvable (purgé, ou d'une autre organisation que celle du message) part en dead letter : la RLS le cache, rien n'est créé (testé avec un message forgé « événement de A, organisation B »).
+- **Signaux comptés avant la dédup (D-3)** : `AuthFailureCounter`, un ensemble trié Redis par `(organisation, IP)`, toutes sources de l'organisation confondues. Chaque entrée est un événement, horodaté à son heure OCSF, et le compte se fait sur `[t − 5 min, t]`.
+  - L'identité d'un événement est son id d'origine, ou à défaut l'id du raw_event. Un backfill qui relit une page ne compte donc pas deux fois le même échec, et un message traité deux fois non plus.
+  - Les événements arrivés dans le désordre (backfill du plus récent au plus ancien) sont comptés juste, puisque rien n'est retiré selon l'heure.
+  - **Bornes** : 10 000 entrées par IP, expiration de 10 min (horloge réelle). Des IP inventées en masse ne laissent que des clés qui expirent (testé). Le compte est exact jusqu'à 10 000 échecs par IP et par fenêtre.
+- **Un échec d'authentification isolé ne crée pas d'alerte** : c'est un signal compté. Sans cela, 10 échecs SSH donneraient 10 alertes `info`. S'il déclenche une autre règle (par exemple une sévérité « High » côté source), il est alerté normalement.
+- **Alerte brute force agrégée** : une par `(organisation, IP, tranche de 5 min)`, sans la source, puisque le compteur porte sur l'IP. Elle est créée par l'événement qui franchit le seuil, avec `occurred_at` = son heure.
+  - Les échecs suivants de la même tranche mettent à jour `event_count` et `last_occurred_at` par `GREATEST`, jamais par addition : rejouer un événement redonne le même compte.
+  - `event_count` = le plus grand compte de la fenêtre glissante observé dans la tranche.
+  - Une attaque qui dure donne une alerte par tranche : c'est l'Analyst qui les réunira (2.6b).
+  - Sévérité et règles restent celles de la création.
+- **Suppression** : un `Suppressor` (organisation, événement, classification) → identifiant de règle ou rien. En Phase 1, `no_suppression`. Une alerte supprimée est écrite avec `suppressed_by` renseigné, mais pas publiée (testé avec un faux suppresseur).
+- **Émission** : `INSERT … ON CONFLICT (organization_id, dedupe_hash)`. Un vrai doublon (même fait, autre raw_event) n'est ni réécrit ni republié : il n'y a pas de compteur d'occurrences sur les alertes ordinaires. Les alertes `info` sont écrites et publiées.
+  - **À trancher en 2.6b** : une alerte `info` ouvre-t-elle un incident ? La démo en a un (inc-4806). Mais un backfill Dependabot de 200 alertes faibles donnerait alors 200 incidents dans le feed. Ma recommandation : une alerte `info` n'ouvre **pas** d'incident, elle s'ajoute à un incident corrélé s'il existe.
+- **D-3** : `dedupe_hash = SHA-256(JSON[version, org, source, class_uid, activity_id, IP ou « - », resource.uid ou id d'origine ou « - », tranche])`. Un tableau JSON évite toute ambiguïté de séparateur. Le numéro de version permettra de changer la formule sans collision avec l'ancienne.
+
+**Idempotence** (limite notée en 2.4)
+- Le crash est simulé au point exact : la pose du marqueur « traité » échoue. Le message reste en attente, un second consumer le reprend par XAUTOCLAIM et le traite à nouveau. Résultat : **une seule alerte**, aucune dead letter. Testé sur un finding, sur un événement `info` sans IP et sur le 11ᵉ échec d'un brute force (le compte reste à 11).
+- L'alerte n'est republiée que si **cet** événement l'a créée (`alerts.raw_event_id`). Le second passage la republie donc avec la même clé d'idempotence `org:raw_event:alert`, que l'Analyst traitera une fois (consumer idempotent et clé d'unicité en base en 2.6b : `incident_alerts` unique par alerte, `incidents.idempotency_key`).
+- Deux consumers qui traitent en même temps 8 doublons ne créent qu'une alerte, publiée une fois.
+- Mutation vérifiée : un compteur qui identifie l'événement par un id aléatoire fait échouer 2 tests.
+
+**`BaseAgent`** (`base.py`) : `process()` est la seule méthode à écrire. `handle()` réessaie dans le processus les erreurs passagères (connexion perdue Redis ou Postgres, timeout, SQLSTATE 40001 sérialisation et 40P01 interblocage), 3 essais, backoff exponentiel 0,2 → 2 s avec gigue « égale ». Une erreur définitive (`PermanentFailure`, OCSF invalide) ou un bug (violation d'unicité, `ValueError`…) n'est pas réessayé dans le processus : il remonte au consumer de 2.4, qui reprend puis met en dead letter. Le journal ne garde que le type de l'erreur. Testé : un message toxique part en dead letter et le message suivant est traité.
+
+**Données hostiles** (`text.py`)
+- Une valeur lue dans un log n'est jamais interprétée. Les motifs `{0.__class__}`, `%s%n`, `${jndi:…}`, `{{7*7}}`, `__import__(…)` et `<script>` arrivent tels quels dans le titre et la description (testé).
+- Titre ≤ 200 caractères, description ≤ 2 000, tronqués avec « … ».
+- Les caractères de contrôle et les caractères invisibles ou bidirectionnels sont retirés. Exemple : « facture‹RLO›fdp.exe » s'afficherait « factureexe.pdf ».
+- Aucune valeur de log n'est écrite dans les journaux (testé au niveau DEBUG).
+- **Défaut trouvé pendant l'étape** : mon premier jet de `text.py` contenait ces caractères bidirectionnels **en clair dans le code source**. C'est l'attaque « Trojan Source » (CVE-2021-42574), où la ligne relue n'est plus celle qui s'exécute. Les plages sont désormais écrites en points de code (`0x202A`…), et un test d'architecture refuse tout caractère invisible dans un fichier `.py` du dépôt.
+
+**Tests d'architecture** (`apps/agents/tests/test_architecture.py`, chaque détecteur a son témoin positif)
+- Aucun fichier d'agent ne contient un nom de source (`github`, `aws`, `gcp`, `webhook`, `guardduty`, `dependabot`… sans tenir compte de la casse, commentaires compris), ni ne lit `metadata.service` ou `metadata.product`.
+  - Le poller (2.6b) et les libellés des templates (2.7, « d'AWS ») devront avoir une exception explicite et justifiée.
+- **Dans tout le dépôt**, aucun fichier ne contient `eval`, `exec`, `compile`, `__import__`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `asyncio.create_subprocess_*`, `pickle`, `marshal` ni `shell=`.
+  - Un `EVAL` Redis n'est admis qu'avec un script non construit.
+  - `subprocess` n'est permis que dans `scripts/audit.py` (pip-audit et npm audit, commandes fixes, sans shell).
+  - Le code produit n'importe jamais un module par son nom (`import_module`).
+- Les agents n'utilisent ni `str.format`, ni `format_map`, ni `'…' % valeur`, ni `string.Template`, et chaque appel de log a un message littéral (une valeur en premier argument serait lue comme un format `%`).
+- **Test de 2.5 précisé** : « seul `ingest()` publie sur `raw_events` » repérait tout fichier qui *nomme* le flux, donc aussi le Triage qui ne fait que le consommer. Il cherche maintenant les appels `publish` et `xadd` vers ce flux, avec un témoin positif et un négatif.
+
+**Base (migration `0005_triage`)** : `alerts.occurred_at` (heure OCSF de l'événement, et non celle du traitement : la corrélation sur 15 minutes et un backfill de 90 jours en dépendent), `alerts.last_occurred_at`, `alerts.event_count` (≥ 1), contrainte `last_occurred_at ≥ occurred_at`, index `(organization_id, occurred_at)`.

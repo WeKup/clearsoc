@@ -59,6 +59,7 @@ Remplir le sous-ensemble de `clearsoc_shared/ocsf.py` et rien d'autre (tout cham
 |---|---|
 | `class_uid`, `category_uid`, `activity_id` | Classe OCSF officielle la plus proche (Detection Finding 2004, Vulnerability Finding 2002, Authentication 3002…). Pas de valeur inventée. |
 | `severity_id` | Sévérité de la source traduite en 0–6. Elle ne décide pas seule de la sévérité finale : ce sont les règles R-… (2.6). |
+| `status_id` | Issue de l'activité : `2` (échec) pour une connexion refusée. Sans lui, R-BRUTEFORCE ne compte rien. |
 | `time` | Date de l'événement chez la source, avec fuseau. Jamais l'heure de réception si la source en fournit une. |
 | `message` | Une phrase lisible, tronquée par le schéma. |
 | `actor`, `src_endpoint`, `resource` | Qui, d'où, sur quoi. Ces champs alimentent la corrélation entre sources. |
@@ -68,6 +69,19 @@ Remplir le sous-ensemble de `clearsoc_shared/ocsf.py` et rien d'autre (tout cham
 Le payload brut est conservé tel quel dans `raw_events.payload` (borné : profondeur 6, 64 clés par objet, 256 Ko). Rien de ce qui n'est pas mappé n'est interprété.
 
 Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit être nécessaire en aval. Si une règle a besoin d'une information, elle doit exister dans l'OCSF.
+
+**Ce que lisent les règles du Triage** (`apps/agents/clearsoc_agents/rules.py`). Pour qu'un événement soit classé, le connecteur doit produire exactement ces valeurs (constantes dans `clearsoc_shared/ocsf.py`) :
+
+| Règle | Sévérité | Condition OCSF |
+|---|---|---|
+| R-SECRET-EXPOSED | critique | `category_uid = 2` et `finding.types` contient `secret-exposed` (`FindingType.SECRET_EXPOSED`) |
+| R-VULN-CRITICAL | warning | `class_uid = 2002` et `finding.cvss_score ≥ 9` |
+| R-VULN-HIGH | warning | `class_uid = 2002` et `7 ≤ finding.cvss_score < 9` |
+| R-SOURCE-HIGH | critique | `severity_id ≥ 4`, hors `class_uid = 2002` |
+| R-PUBLIC-EXPOSURE | warning | `category_uid = 2` et `finding.types` contient `public-exposure` |
+| R-BRUTEFORCE | warning | `class_uid = 3002`, `status_id = 2`, IP source : plus de 10 en 5 min |
+
+Un événement qui ne correspond à aucune règle devient une alerte `info`. Une vulnérabilité sans `cvss_score` reste `info` : ne pas inventer de score.
 
 ## 5. Types d'événements : 5 au minimum
 

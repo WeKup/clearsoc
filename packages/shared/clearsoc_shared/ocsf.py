@@ -20,6 +20,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
+from enum import IntEnum, StrEnum
 from typing import Annotated, Any, get_args
 
 from pydantic import (
@@ -50,6 +51,59 @@ MAX_LIST_ITEMS = 16
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 _CONTROL_CHARS_KEEP_NEWLINES = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+# --- Vocabulaire -------------------------------------------------------------
+# Valeurs OCSF 1.x utilisées par les règles de l'Agent Triage. Un connecteur qui veut qu'une
+# règle s'applique produit ces valeurs : les agents ne connaissent rien d'autre.
+
+
+class OcsfCategory(IntEnum):
+    FINDINGS = 2
+    IDENTITY_ACCESS = 3
+    NETWORK = 4
+    APPLICATION = 6
+
+
+class OcsfClass(IntEnum):
+    BASE_EVENT = 0
+    SECURITY_FINDING = 2001
+    VULNERABILITY_FINDING = 2002
+    COMPLIANCE_FINDING = 2003
+    DETECTION_FINDING = 2004
+    AUTHENTICATION = 3002
+    NETWORK_ACTIVITY = 4001
+    HTTP_ACTIVITY = 4002
+    API_ACTIVITY = 6003
+
+
+class OcsfSeverity(IntEnum):
+    UNKNOWN = 0
+    INFORMATIONAL = 1
+    LOW = 2
+    MEDIUM = 3
+    HIGH = 4
+    CRITICAL = 5
+    FATAL = 6
+
+
+class OcsfStatus(IntEnum):
+    """`status_id` : issue de l'activité (une connexion réussie ou refusée)."""
+
+    UNKNOWN = 0
+    SUCCESS = 1
+    FAILURE = 2
+
+
+class FindingType(StrEnum):
+    """Valeurs de `finding.types` reconnues par les règles.
+
+    OCSF laisse ce champ libre : ClearSOC fixe ce petit vocabulaire, que chaque connecteur
+    emploie pour décrire ses findings (une alerte de secret scanning donne `secret-exposed`).
+    """
+
+    SECRET_EXPOSED = "secret-exposed"  # noqa: S105 - un type de finding, pas un secret
+    PUBLIC_EXPOSURE = "public-exposure"
 
 
 class OcsfValidationError(ValueError):
@@ -274,6 +328,7 @@ class OcsfEvent(_OcsfModel):
     category_uid: Annotated[StrictInt, Field(ge=0, le=99)]
     activity_id: Annotated[StrictInt, Field(ge=0, le=99)]
     severity_id: Annotated[StrictInt, Field(ge=0, le=6)]
+    status_id: Annotated[StrictInt, Field(ge=0, le=99)] | None = None
     time: UtcDatetime
     message: Message
     metadata: Metadata

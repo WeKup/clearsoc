@@ -127,6 +127,8 @@ def row_values(table: str, g: OrgGraph) -> dict[str, Any]:
             "title": "Secret exposé",
             "description": "…",
             "dedupe_hash": uuid.uuid4().hex,
+            "occurred_at": NOW,
+            "last_occurred_at": NOW,
         },
         "incidents": _incident(org, 9000 + uuid.uuid4().int % 1000, g.source_id, demo=False),
         "incident_alerts": {
@@ -244,6 +246,8 @@ async def seed_org(sessions: async_sessionmaker[AsyncSession], label: str) -> Or
             title="Brute force SSH",
             description="…",
             dedupe_hash=uuid.uuid4().hex,
+            occurred_at=NOW,
+            last_occurred_at=NOW,
         )
         s.add(alert)
         await s.flush()

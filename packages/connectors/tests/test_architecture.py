@@ -67,15 +67,38 @@ def test_only_ingest_creates_raw_events() -> None:
     assert offenders == []
 
 
+def _publishes_raw_events(tree: ast.AST) -> bool:
+    """Un appel `publish(…)` ou `xadd(…)` dont un argument désigne le flux `raw_events`.
+
+    Consommer le flux (l'Agent Triage le nomme pour s'y abonner) n'est pas publier.
+    """
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        called = getattr(node.func, "id", getattr(node.func, "attr", None))
+        if called not in {"publish", "xadd"}:
+            continue
+        for arg in [*node.args, *(k.value for k in node.keywords)]:
+            if (isinstance(arg, ast.Name) and arg.id == "STREAM_RAW_EVENTS") or (
+                isinstance(arg, ast.Constant) and arg.value == "raw_events"
+            ):
+                return True
+    return False
+
+
+def test_publication_detector_finds_what_it_looks_for() -> None:
+    assert _publishes_raw_events(ast.parse(INGEST.read_text(encoding="utf-8")))
+    assert _publishes_raw_events(ast.parse("redis.xadd('raw_events', fields)"))
+    assert not _publishes_raw_events(ast.parse("Consumer(r, stream=STREAM_RAW_EVENTS)"))
+
+
 def test_only_ingest_publishes_on_the_raw_events_stream() -> None:
     allowed = {INGEST, REPLAY, ROOT / "packages/queue/clearsoc_queue/streams.py"}
-    offenders = []
-    for path in SOURCES:
-        if path in allowed:
-            continue
-        names = _names(ast.parse(path.read_text(encoding="utf-8")))
-        if "STREAM_RAW_EVENTS" in names or ("publish" in names and "raw_events" in names):
-            offenders.append(str(path.relative_to(ROOT)))
+    offenders = [
+        str(path.relative_to(ROOT))
+        for path in SOURCES
+        if path not in allowed and _publishes_raw_events(ast.parse(path.read_text("utf-8")))
+    ]
     assert offenders == []
 
 

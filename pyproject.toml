@@ -55,6 +55,7 @@ select = [
 known-first-party = [
   "clearsoc_shared", "clearsoc_db", "clearsoc_queue", "clearsoc_connectors",
   "clearsoc_api", "clearsoc_agents", "scripts", "infra_types", "db_factories", "queue_support", "connectors_support", "api_support",
+  "agents_support",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -95,6 +96,7 @@ testpaths = ["tests", "packages", "apps/api", "apps/agents"]
 # Helpers de test importables par nom (préfixés par paquet pour éviter les collisions).
 pythonpath = [
   ".", "packages/db/tests", "packages/queue/tests", "packages/connectors/tests", "apps/api/tests",
+  "apps/agents/tests",
 ]
 # importlib : plusieurs dossiers tests/ peuvent contenir des fichiers de même nom.
 addopts = [

@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import (
     ARRAY,
+    CheckConstraint,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -101,7 +102,10 @@ class Alert(TenantMixin, CreatedAtMixin, Base):
             ondelete="SET NULL (raw_event_id)",
         ),
         Index("ix_alerts_created_at", "organization_id", "created_at"),
+        Index("ix_alerts_occurred_at", "organization_id", "occurred_at"),
         enum_check("severity", Severity),
+        CheckConstraint("event_count >= 1", name="event_count_positive"),
+        CheckConstraint("last_occurred_at >= occurred_at", name="occurrence_order"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
@@ -115,5 +119,10 @@ class Alert(TenantMixin, CreatedAtMixin, Base):
     # Règles R-… qui ont déclenché, réutilisées par les templates pour expliquer l'incident.
     rule_ids: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     dedupe_hash: Mapped[str] = mapped_column(Text)
+    # Heure de l'événement (OCSF `time`), pas du traitement : la corrélation en dépend.
+    occurred_at: Mapped[datetime]
+    # Alerte agrégée (brute force) : dernier événement compté, et combien.
+    last_occurred_at: Mapped[datetime]
+    event_count: Mapped[int] = mapped_column(server_default="1")
     # Règle de suppression (faux positif) appliquée, phase 2.
     suppressed_by: Mapped[uuid.UUID | None]

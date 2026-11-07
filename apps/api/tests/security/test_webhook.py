@@ -9,6 +9,7 @@ limite de débit → Content-Type → taille du body (lu en streaming) → signa
 (toujours un HMAC, même pour une source inconnue) → anti-rejeu → contenu JSON → ingest().
 """
 
+import asyncio
 import json
 import logging
 import uuid
@@ -21,7 +22,8 @@ import redis.asyncio as aioredis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api_support import NOW, ClientFactory, SourceFactory, WebhookSource
+from api_support import CLIENT_IP, NOW, ClientFactory, SourceFactory, WebhookSource
+from clearsoc_api.security.ratelimit import RateLimitRule
 from clearsoc_connectors.webhook import rotate_webhook_secret
 from clearsoc_db.models import RawEvent, Source
 from clearsoc_db.repositories.sources import set_source_enabled
@@ -709,9 +711,99 @@ async def test_rate_limit_does_not_depend_on_the_signature(
     assert (await post(attacker, source, {"n": 9})).status_code == 429
 
 
-def _rule(limit: int) -> Any:
-    from clearsoc_api.security.ratelimit import RateLimitRule
+async def test_rate_limit_is_identical_for_every_kind_of_source_id(
+    make_client: ClientFactory,
+    make_app: Any,
+    make_source: SourceFactory,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Connue, inventée, désactivée, mal formée : le 429 tombe à la même requête, et il est
+    identique octet pour octet (statut, en-têtes dont Retry-After, corps). Rien dans la limite
+    par source ne dit si la source existe."""
+    app = make_app(source_limit=_rule(3))
+    known = await make_source()
+    disabled = await make_source()
+    await set_source_enabled(app_sessions, disabled.organization_id, disabled.source_id, False)
+    urls = {
+        "connue": known.url,
+        "inventée": f"/api/v1/ingest/webhook/{uuid.uuid4()}",
+        "désactivée": disabled.url,
+        "mal formée": "/api/v1/ingest/webhook/pas-un-uuid",
+    }
 
+    limited: dict[str, httpx.Response] = {}
+    for n, (kind, url) in enumerate(urls.items()):
+        # Une IP par cible : seule la limite par source joue.
+        client = await make_client(f"192.0.2.{n + 1}", app)
+        statuses = []
+        for i in range(4):
+            response = await post(client, known, {"i": i}, url=url)
+            statuses.append(response.status_code)
+        assert statuses[3] == 429, (kind, statuses)
+        assert 429 not in statuses[:3], (kind, statuses)
+        limited[kind] = response
+
+    reference = limited["connue"]
+    for kind, response in limited.items():
+        assert response.status_code == reference.status_code, kind
+        assert response.headers.multi_items() == reference.headers.multi_items(), kind
+        assert response.content == reference.content, kind
+
+
+async def test_rate_limit_keys_always_expire(
+    make_client: ClientFactory, make_app: Any, source: WebhookSource, redis: aioredis.Redis
+) -> None:
+    """Un flot d'identifiants inventés ne crée que des clés qui expirent d'elles-mêmes, au plus
+    tard à la fin de la fenêtre : impossible de gonfler la mémoire de Redis durablement."""
+    app = make_app(ip_limit=_rule(1_000), source_limit=_rule(2))
+    attackers = [await make_client(f"198.51.100.{n}", app) for n in range(1, 6)]
+    for n in range(200):
+        attacker = attackers[n % len(attackers)]
+        await post(attacker, source, {"n": n}, url=f"/api/v1/ingest/webhook/{uuid.uuid4()}")
+    await post(attackers[0], source, {"n": "malformé"}, url="/api/v1/ingest/webhook/xyz")
+    for n in range(3):  # source réelle, jusqu'au 429
+        await post(attackers[1], source, {"n": f"réel-{n}"})
+
+    keys = [key async for key in redis.scan_iter("*")]
+    rate_keys = [k for k in keys if k.startswith("ratelimit:")]
+    assert len(rate_keys) == 200 + 1 + 1 + len(attackers)
+    for key in keys:
+        if key == "raw_events":
+            continue  # le flux, borné par MAXLEN, pas par une expiration
+        ttl = await redis.pttl(key)
+        assert 0 < ttl <= 600_000, (key, ttl)  # anti-rejeu : 10 min ; débit : la fenêtre
+        if key.startswith("ratelimit:"):
+            assert ttl <= 60_000, (key, ttl)
+
+
+async def test_rate_limit_keys_disappear_after_the_window(
+    make_client: ClientFactory, make_app: Any, source: WebhookSource, redis: aioredis.Redis
+) -> None:
+    window = RateLimitRule(limit=100, window_seconds=1)
+    attacker = await make_client(app=make_app(ip_limit=window, source_limit=window))
+    for n in range(20):
+        await post(attacker, source, {"n": n}, url=f"/api/v1/ingest/webhook/{uuid.uuid4()}")
+    assert [k async for k in redis.scan_iter("ratelimit:*")]
+
+    await asyncio.sleep(1.3)
+    assert [k async for k in redis.scan_iter("ratelimit:*")] == []
+
+
+async def test_refused_request_creates_no_rate_limit_key(
+    make_client: ClientFactory, make_app: Any, source: WebhookSource, redis: aioredis.Redis
+) -> None:
+    """Une IP déjà bloquée n'ajoute plus rien : ni compteur pour l'id inventé, ni entrée."""
+    attacker = await make_client(app=make_app(ip_limit=_rule(1)))
+    await post(attacker, source, {"n": 1})
+    ghost = uuid.uuid4()
+    response = await post(attacker, source, {"n": 2}, url=f"/api/v1/ingest/webhook/{ghost}")
+
+    assert response.status_code == 429
+    assert not await redis.exists(f"ratelimit:webhook:source:{ghost}")
+    assert await redis.zcard(f"ratelimit:webhook:ip:{CLIENT_IP}") == 1
+
+
+def _rule(limit: int) -> Any:
     return RateLimitRule(limit=limit, window_seconds=60)
 
 
