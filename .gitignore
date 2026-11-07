@@ -43,6 +43,9 @@ test-results/
 playwright-report/
 blob-report/
 
+# --- Documents personnels (fiches de défense), jamais versionnés ---------------
+docs/phase1/fiche-defense-*.md
+
 # --- Éditeurs et système -----------------------------------------------------
 .vscode/
 .idea/
