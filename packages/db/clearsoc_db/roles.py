@@ -8,6 +8,9 @@
   fournie qu'au conteneur des agents.
 - `clearsoc_auth` : ne se connecte jamais. Propriétaire de la fonction `auth_find_user`,
   seule voie de lecture de `users` pour une session sans organisation.
+- `clearsoc_ingest` : ne se connecte jamais. Propriétaire de `webhook_find_source`, seule
+  voie pour retrouver une source de webhook (organisation + credentials chiffrées) à partir
+  de son seul identifiant.
 
 Les migrations créent ces rôles sans droit de connexion. Au déploiement, après les
 migrations, on leur donne LOGIN et un mot de passe :
@@ -26,6 +29,7 @@ import asyncpg
 APP_ROLE = "clearsoc_app"
 MAINTENANCE_ROLE = "clearsoc_maintenance"
 AUTH_ROLE = "clearsoc_auth"
+INGEST_ROLE = "clearsoc_ingest"
 # Rôles qui reçoivent un droit de connexion (clearsoc_auth n'en a jamais).
 ROLES = (APP_ROLE, MAINTENANCE_ROLE)
 

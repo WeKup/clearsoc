@@ -96,7 +96,7 @@ async def test_cannot_create_a_user_for_someone_else(
         id=uuid.uuid4(),
         name="Intrus",
         email=f"intrus-{uuid.uuid4().hex[:8]}@example.com",
-        hashed_password="x",  # noqa: S106
+        hashed_password="x",
     )
     if context == "none":
         async with app_sessions() as session, session.begin():

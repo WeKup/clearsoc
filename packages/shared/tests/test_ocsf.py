@@ -153,7 +153,7 @@ def test_total_size_is_bounded_even_with_many_medium_strings() -> None:
 
 
 def test_unknown_fields_are_rejected() -> None:
-    assert "extra_forbidden" in str(rejected(event(password="hunter2")))  # noqa: S106
+    assert "extra_forbidden" in str(rejected(event(password="hunter2")))
 
 
 @pytest.mark.parametrize(
@@ -207,7 +207,7 @@ def test_time_is_converted_to_utc() -> None:
 
 # --- L'erreur ne recopie jamais la valeur --------------------------------------
 
-SECRET = "AKIAIOSFODNN7EXAMPLE-wJalrXUtnFEMI"  # noqa: S105 - clé d'exemple de la doc AWS
+SECRET = "AKIAIOSFODNN7EXAMPLE-wJalrXUtnFEMI"  # clé d'exemple de la documentation AWS
 
 
 @pytest.mark.parametrize(

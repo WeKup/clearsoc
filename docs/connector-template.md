@@ -1,0 +1,100 @@
+# Ajouter un connecteur
+
+> Premier jet (étape 2.5). Version finale à l'étape 3.2, après GitHub et AWS.
+
+Un connecteur fait trois choses : **s'authentifier, récupérer des événements, les traduire en OCSF**. Tout le reste (retry, limite de débit, reprise du backfill, statut de la source, écriture en base, publication, déduplication, corrélation, UI) est fourni par le socle. S'il faut toucher aux agents pour ajouter une source, c'est que le connecteur fait trop.
+
+## 1. Fichiers à créer
+
+| Fichier | Contenu |
+|---|---|
+| `packages/connectors/clearsoc_connectors/<service>.py` | La classe du connecteur |
+| `packages/connectors/tests/test_<service>.py` | Ses tests (section 6) |
+| `packages/connectors/tests/fixtures/<service>/*.json` | Réponses d'API **enregistrées**, anonymisées |
+| `packages/shared/clearsoc_shared/enums.py` | La valeur dans `Service` (et la contrainte `ck_sources_service_valid` par migration) |
+| `packages/connectors/clearsoc_connectors/registry.py` | Une ligne dans `_CONNECTORS` |
+| `apps/web/src/lib/services.ts` | L'entrée côté front (étape 3.5) : libellé, logo monochrome, champs du formulaire, texte d'aide |
+
+## 2. La classe
+
+```python
+class AcmeConnector(BaseConnector):
+    SERVICE = Service.ACME
+    DISPLAY_NAME = "Acme"
+    REQUIRED_PERMISSIONS = (
+        Permission("alerts:read", "Lire les alertes de sécurité, sans pouvoir les modifier."),
+    )
+    RATE_LIMIT = RateLimit(max_calls=30, per_seconds=60)  # en dessous de la limite de l'API
+    POLL_INTERVAL = timedelta(minutes=5)
+    BACKFILL_DAYS = 90  # ce que l'API permet, 90 au plus
+
+    async def connect(self) -> None: ...  # client HTTP, hôtes en liste blanche
+    async def validate_permissions(self) -> PermissionReport: ...
+    async def fetch_page(self, *, since, cursor, backfill) -> Page: ...
+    def normalize(self, record: RawRecord) -> OcsfEvent: ...
+    async def disconnect(self) -> None: ...
+```
+
+- **`REQUIRED_PERMISSIONS`** : la liste **exacte** de ce qui est demandé, chacune avec une phrase qui dit pourquoi (20 caractères au moins, vérifié au démarrage). Elle est publiée telle quelle par `GET /connectors` : c'est la promesse faite au client. Un connecteur en `POLL` sans permission déclarée est refusé par le registre.
+- **`validate_permissions`** : vérifier ce qui est vérifiable (scopes d'un jeton, simulation de politique IAM) et refuser une credential qui a des droits d'écriture **détectables**. Dire honnêtement ce qui ne l'est pas (risque R-3).
+- **`fetch_page`** : **une** page, et le curseur de la suivante (`None` = fin). Le curseur est opaque pour le socle, mais doit être une chaîne JSON-sérialisable et stable : il est sauvegardé en base après chaque page. `backfill=True` pour l'historique, `False` pour le polling courant.
+- **`normalize`** : fonction pure, sans réseau. Lève `ValueError` ou `OcsfValidationError` pour un événement inexploitable : il est écarté et compté, la synchronisation continue.
+- Appels supplémentaires dans `fetch_page` (détail d'un finding…) : les faire passer par `await self.call(...)` pour bénéficier de la limite de débit et du retry.
+
+## 3. Erreurs
+
+| Situation | Lever | Effet |
+|---|---|---|
+| Timeout, 5xx, limite de débit de la source | `TransientError(message, retry_after=…)` | Retry avec backoff exponentiel et gigue (`RETRY`), `retry_after` respecté jusqu'à 15 min |
+| Credential révoquée, droits retirés, fonctionnalité absente du plan | `PermanentError(message)` | Pas de retry, source en `error` |
+| Bug | (rien) | Source en `error` avec un message générique, l'exception remonte |
+
+Le message est **montré à l'utilisateur** et stocké dans `sources.error` : il doit dire quoi faire (« Le jeton a expiré. Créez-en un nouveau avec le scope `security_events`. »). Il ne doit **jamais** contenir de secret, d'URL signée ni de réponse brute de l'API. Le texte d'une exception non prévue n'est jamais stocké ni logué, seulement son type.
+
+## 4. Mapping vers OCSF
+
+Remplir le sous-ensemble de `clearsoc_shared/ocsf.py` et rien d'autre (tout champ inconnu est refusé) :
+
+| Champ | Règle |
+|---|---|
+| `class_uid`, `category_uid`, `activity_id` | Classe OCSF officielle la plus proche (Detection Finding 2004, Vulnerability Finding 2002, Authentication 3002…). Pas de valeur inventée. |
+| `severity_id` | Sévérité de la source traduite en 0–6. Elle ne décide pas seule de la sévérité finale : ce sont les règles R-… (2.6). |
+| `time` | Date de l'événement chez la source, avec fuseau. Jamais l'heure de réception si la source en fournit une. |
+| `message` | Une phrase lisible, tronquée par le schéma. |
+| `actor`, `src_endpoint`, `resource` | Qui, d'où, sur quoi. Ces champs alimentent la corrélation entre sources. |
+| `finding` | Titre, types, CVSS, CVE pour les vulnérabilités et secrets. |
+| `metadata` | `service`, `product`, et **`original_event_id`** (indispensable à la déduplication). |
+
+Le payload brut est conservé tel quel dans `raw_events.payload` (borné : profondeur 6, 64 clés par objet, 256 Ko). Rien de ce qui n'est pas mappé n'est interprété.
+
+Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit être nécessaire en aval. Si une règle a besoin d'une information, elle doit exister dans l'OCSF.
+
+## 5. Types d'événements : 5 au minimum
+
+Chaque connecteur couvre au moins 5 types d'événements, chacun avec son `event_type` (`<service>.<objet>.<action>`, minuscules) et sa fixture. Exemple GitHub (D-12) : secret détecté, secret résolu ou révoqué, alerte Dependabot ouverte, alerte Dependabot corrigée ou ignorée, événement d'audit log.
+
+## 6. Tests attendus
+
+Aucun appel réseau en test : réponses enregistrées (respx pour HTTP, `Stubber` pour boto3). Tests réels facultatifs sous un marqueur (`-m live_<service>`).
+
+- [ ] `normalize` : un test par type d'événement, contre sa fixture (champs OCSF exacts).
+- [ ] Un événement malformé est écarté sans arrêter la synchronisation.
+- [ ] Pagination : toutes les pages sont lues, le curseur avance.
+- [ ] Backfill interrompu puis repris : aucune page déjà ingérée n'est relue (voir `test_base_connector.py`).
+- [ ] `TransientError` sur 429/5xx avec `retry_after` lu dans la réponse ; `PermanentError` sur 401/403 avec un message actionnable.
+- [ ] `validate_permissions` refuse une credential en écriture (simulée).
+- [ ] Hôte hors liste blanche refusé.
+- [ ] Aucun secret dans les logs ni dans `sources.error` (capture des logs).
+- [ ] Le registre accepte la classe (`check_connector`) et `describe_connectors()` publie ses permissions.
+
+## 7. Ce qu'on ne fait jamais dans un connecteur
+
+- Écrire dans `raw_events` ou publier sur Redis directement : **tout passe par `ingest()`** (un test d'architecture le vérifie).
+- Prendre l'organisation ailleurs que dans `context.source`.
+- Suivre une URL lue dans un événement (SSRF).
+- Lancer un sous-processus.
+- Garder des credentials en clair hors de `context.credentials`, ou les loguer.
+
+## Cas particulier : connecteur en push
+
+Une source qui **envoie** ses événements (webhook) déclare `MODE = ConnectorMode.PUSH`, n'a pas de `REQUIRED_PERMISSIONS` (on ne lit rien chez le client), et `poll()` / `backfill()` lui sont refusés. La vérification de l'appel entrant (signature, anti-rejeu, limites) est faite par l'API : voir `apps/api/clearsoc_api/routers/webhook.py` et `scripts/webhook_demo.py`.

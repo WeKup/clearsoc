@@ -189,3 +189,97 @@ Les corrections issues de la revue (RLS sur `users`, bridage du rôle de mainten
 - **Notifications** (`pubsub.py`) : un canal par organisation, construit depuis un UUID validé. Types `incident.created`, `incident.updated`, `alert.created`, avec un seul identifiant.
 
 **Tests** : les fixtures de base migrée (`db_urls`, `app_sessions`) passent dans le `conftest.py` racine pour être partagées par les suites db et queue. Les types `RedisTarget` et `DatabaseUrls` sont dans `infra_types.py` : `from conftest import …` devenait ambigu avec plusieurs conftest.
+
+## Étape 2.5 — Socle des connecteurs et webhook (2026-11-07)
+
+**Preuve « tests d'abord »** : les 101 tests de `apps/api/tests/security/test_webhook.py` ont été écrits avant le code, puis lancés contre une route volontairement naïve (décode, ingère, répond 202, sans aucune vérification). Résultat : **86 échecs, 15 succès**. Les 15 succès sont les cas « accepté » (Content-Type valides, body d'exactement 256 Ko, JSON aux bornes) et les tests du stockage du secret, déjà couverts par le socle. Tous les cas d'attaque échouaient. Avec la vraie route : 101/101.
+
+**Base (migration `0004_ingestion`)**
+- `sources.enabled` (désactiver une source sans la supprimer) et `raw_events.origin` (`live` / `backfill`, recopié sur l'incident en 2.6).
+- **`webhook_find_source(id)`**, fonction SECURITY DEFINER sur le modèle de `auth_find_user` :
+  - **pourquoi** : le webhook ne connaît que l'identifiant de la source, et la RLS interdit de lire une source hors de son organisation ;
+  - **ce qu'elle renvoie** : uniquement l'organisation et les credentials **chiffrées**, et seulement pour une source `webhook`, active, avec secret. Toute autre source (inconnue, désactivée, GitHub…) donne zéro ligne, sans distinction ;
+  - **qui la possède** : le nouveau rôle `clearsoc_ingest` (NOLOGIN, sans BYPASSRLS), qui ne lit que 5 colonnes de `sources`, et seulement pour les lignes `service = 'webhook'`.
+
+  Testé comme `auth_find_user` : propriétaire, `search_path`, EXECUTE retiré à PUBLIC, colonnes renvoyées, droits du propriétaire.
+
+**Vérification de l'appel (ordre des étapes)**
+
+| # | Étape | Refus |
+|---|---|---|
+| 1 | Limite de débit, IP **et** source, **avant toute lecture du body** | 429 + `Retry-After` |
+| 2 | `Content-Type` : exactement `application/json`, seul paramètre admis `charset=utf-8`, en-tête unique | 415 |
+| 3 | Taille ≤ 256 Ko, en streaming : un Content-Length annoncé trop grand est refusé sans rien lire, un transfert chunked est coupé à la limite | 413 |
+| 4 | Signature et timestamp : chemin constant, détaillé ci-dessous | 401 |
+| 5 | Anti-rejeu | 401 |
+| 6 | Contenu : UTF-8 strict, objet JSON, bornes | 400 |
+| 7 | `ingest()` | 202 `{"id": …}` |
+
+- **Les 415 et 413 sont renvoyés avant l'authentification.** C'est voulu : ils ne dépendent que de la requête, jamais de la source, donc ils ne permettent aucune énumération.
+- **Signature** :
+  - en-tête `X-ClearSOC-Signature: v1=<64 hex minuscules>`, valeur = HMAC-SHA256(secret, `"<timestamp>.<body>"`) ;
+  - timestamp : 1 à 10 chiffres **ASCII** (pas de signe, de décimale, de notation scientifique ni de chiffres Unicode), en secondes, à ±300 s ;
+  - en-tête absent, dupliqué ou mal formé : 401.
+- **Chemin constant** :
+  - la source est toujours cherchée, avec un UUID aléatoire si l'identifiant est mal formé ;
+  - un secret est toujours déchiffré : un jeton factice, chiffré au démarrage avec la même clé, si la source n'existe pas ;
+  - un HMAC est toujours calculé et comparé par `compare_digest` ;
+  - les conditions sont combinées sans court-circuit.
+
+  Les 10 cas de refus (source inconnue, id mal formé, désactivée, mauvaise signature, timestamp périmé, futur ou mal formé, signature absente, en-tête dupliqué, rejeu) renvoient des réponses **identiques octet pour octet** (statut, en-têtes, corps), et un test le vérifie.
+- **Mesure de temps** (`-m timing`, 400 tours alternés après 50 de chauffe) : médianes 6,09 ms (source inconnue), 6,12 ms (mauvaise signature), 6,10 ms (source désactivée), soit 0,5 % d'écart. Seuil du test : 10 % ou 0,3 ms.
+- **Anti-rejeu** :
+  - clé `webhook:replay:{source_id}:{signature}`, `SET NX EX 600` ;
+  - écrite **uniquement après** une signature valide, dans la fenêtre, pour une source active (testé : aucune clé après des signatures bidon) ;
+  - une requête valide mais au contenu refusé (400) consomme sa signature : la renvoyer telle quelle ne sert à rien.
+- **Contenu** : objet JSON uniquement. Sont refusés : clé dupliquée (deux outils en retiendraient deux valeurs différentes), `NaN` et `Infinity`, BOM, UTF-16. Les **bornes de l'OCSF** s'appliquent au brut : profondeur 6 et 64 clés par objet. La taille et le nombre de valeurs suivent ceux du body (256 Ko, 16 384 valeurs), sinon les 32 Ko d'un événement OCSF rendraient la limite de 256 Ko inutile.
+  - **Ajout** : `check_raw_payload` refuse aussi ce que PostgreSQL ne peut pas stocker (caractère NUL en JSONB, demi-surrogate isolé, que `json.loads` accepte pourtant). Sans ce contrôle, ces deux cas produisaient une erreur 500.
+- **Erreur d'ingestion** (base indisponible) : réponse 503, et seul le **type** de l'exception est logué, jamais son texte (une erreur SQL peut citer une valeur).
+
+**Limite de débit** (`clearsoc_api/security/ratelimit.py`)
+- Fenêtre glissante dans Redis, script Lua atomique, plusieurs clés vérifiées et comptées ensemble. Une requête refusée n'est pas comptée. Les requêtes à la signature fausse comptent (testé), sinon deviner un secret serait gratuit.
+- Défauts : **300/min par IP, 120/min par source**. Une IP peut servir plusieurs sources (un Grafana partagé), d'où une limite par IP plus large.
+- Les identifiants mal formés partagent un même seau. Un identifiant inventé est compté comme un vrai (même 429, testé).
+- **Limite connue (à trancher en 3.5/3.6)** : l'IP utilisée est celle du pair TCP. Derrière le proxy Next, tous les appels viendraient de la même IP. Il faudra n'accepter `X-Forwarded-For` que d'un proxy de confiance, ou exposer le webhook sans passer par Next.
+- **Risque accepté** : quelqu'un qui connaît l'identifiant d'une source peut épuiser son quota par source. L'identifiant est un UUID aléatoire connu du seul émetteur, et la limite par IP borne une source d'attaque unique.
+
+**Secret**
+- Format `whsec_` + 32 octets aléatoires en base64url (`secrets.token_urlsafe(32)`). Le préfixe le rend repérable par gitleaks et le secret scanning de GitHub.
+- Il est stocké chiffré dans `{"v": 1, "read": {"hmac_secret": …}}` (`clearsoc_shared/crypto.py`, MultiFernet, rotation de clé testée).
+- Il est rendu une seule fois, dans un `RevealedSecret` dont `repr` et `str` sont masqués (testé).
+- **Rotation** : remplacement dans une transaction (`SELECT … FOR UPDATE`). Le secret est déchiffré à chaque requête, sans cache : l'ancien est refusé dès le commit (testé). Il n'y a pas de période de grâce pendant laquelle les deux secrets seraient acceptés : l'émetteur doit être mis à jour en même temps. À revoir si un client le demande.
+- Test des logs : capture au niveau DEBUG de tous les loggers, sur 9 requêtes (valide, rejeu, mauvais secret, JSON piégé, UTF-8 invalide, trop de clés, trop gros, mauvais Content-Type, après rotation). Ni le secret, ni sa partie aléatoire, ni la signature, ni le corps n'apparaissent dans les logs, les réponses ou leurs en-têtes.
+
+**Mapping** (`clearsoc_connectors/webhook.py`)
+- 4 champs facultatifs, en notation pointée. Un segment fait 1 à 64 caractères parmi `[A-Za-z0-9_-]`, et un segment numérique indexe une liste. Un chemin compte 6 segments au plus.
+  - **Limite** : une clé JSON contenant un point ou un espace n'est pas adressable.
+- Le mapping est validé à la création de la source : un champ inconnu (`organization_id`…) ou un chemin invalide est refusé, et le message d'erreur ne recopie pas la valeur.
+- **Valeurs** : un chemin absent ou une valeur inutilisable ne provoque aucune erreur.
+  - `time` : ISO 8601 **avec fuseau**. Sinon, l'heure de réception (un epoch est ambigu, secondes ou millisecondes).
+  - `severity` : un entier de 0 à 6, ou un nom en anglais ou en français. Sinon 0 (inconnu).
+  - `ip` : validée et canonique. Sinon absente.
+  - `message` : caractères de contrôle retirés, tronqué à 2 000 caractères avec « … ». Sinon « Événement reçu par webhook ».
+- Classe OCSF : *Base Event* (0), activité *Other* (99). Un webhook générique ne dit pas ce qu'il transporte.
+
+**`ingest()`** (`clearsoc_connectors/ingest.py`)
+- Seule fonction qui écrit dans `raw_events` et publie sur le flux. L'organisation vient de `SourceRef` (construit depuis la base) et la clé étrangère composite refuse une source d'une autre organisation (testé).
+- Un test d'architecture (AST) vérifie qu'aucun autre module ne crée de `RawEvent` ni ne publie sur `raw_events`. Seule exception : `clearsoc_queue/replay.py`, qui republie des événements existants.
+- **Limite** : si la publication Redis échoue après l'écriture, l'événement reste en base et l'erreur est loguée avec son identifiant. `clearsoc_queue.replay` le republie.
+
+**`BaseConnector`** (`clearsoc_connectors/base.py`)
+- Un connecteur implémente 5 méthodes : `connect`, `validate_permissions`, `fetch_page`, `normalize` et `disconnect`. La base fournit le reste :
+  - `poll()` et `backfill(since)` ;
+  - le retry (backoff exponentiel, gigue « égale », `retry_after` respecté jusqu'à 15 min) ;
+  - la limite de débit côté client (seau à jetons) ;
+  - le statut de la source (`syncing`, `online`, `error`).
+- **Backfill reprenable** : `sync_state.backfill = {since, cursor, done}`, enregistré **après** l'ingestion de chaque page. Une reprise relit au pire une page (livraison au moins une fois, doublons absorbés par D-3). La période est bornée à `BACKFILL_DAYS`. Un backfill terminé n'est pas relancé.
+- Seul `ConnectorError.user_message` est stocké dans `sources.error`. Le texte d'une exception inattendue n'est ni stocké ni logué (testé avec un faux jeton dans une URL).
+- Mode `PUSH` (webhook) : `poll()` et `backfill()` sont refusés, et `REQUIRED_PERMISSIONS` est vide (on ne lit rien chez le client).
+- **Registre** : `check_connector` est appliqué au démarrage. Il vérifie les méthodes abstraites et les déclarations, impose au moins une permission pour un connecteur en `POLL` et exige que chaque raison fasse 20 caractères au moins. `load_connector` sert au poller de 2.6.
+- **GCP (stub)** : indisponible. Les permissions **prévues** sont publiées (`roles/securitycenter.findingsViewer`, `roles/logging.privateLogViewer`).
+
+**Divers**
+- Dépendances ajoutées : `fastapi`, `uvicorn` (API), `cryptography` (shared), `httpx` (dev, client ASGI des tests).
+- Documentation OpenAPI désactivée tant que l'API n'est pas complète (Swagger en dev en 2.8).
+- La fixture `redis` passe dans le `conftest.py` racine (partagée par queue, connecteurs, API).
+- Essai manuel : `scripts/webhook_demo.py` (création d'une source de test, envoi signé, options `--replay`, `--wrong-secret`, `--stale`, recette curl + openssl dans la docstring). Vérifié de bout en bout sur une vraie pile (uvicorn + Postgres + Redis) : 202, puis 401 pour le rejeu, le mauvais secret et le timestamp périmé, et la recette curl donne 202.

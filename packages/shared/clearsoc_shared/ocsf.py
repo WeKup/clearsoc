@@ -75,11 +75,23 @@ def _safe_part(part: object) -> str:
     return part if isinstance(part, str) and part in _SCHEMA_FIELDS else _UNKNOWN_KEY
 
 
-def check_bounds(value: object) -> None:
+def check_bounds(
+    value: object,
+    *,
+    max_bytes: int = MAX_EVENT_BYTES,
+    max_nodes: int = MAX_NODES,
+    max_string_length: int = MAX_STRING_LENGTH,
+    storable: bool = False,
+) -> None:
     """Vérifie taille, profondeur et longueur des chaînes d'une donnée JSON, sans récursion.
 
     Itératif exprès : une imbrication de 100 000 niveaux ne doit pas faire planter le
-    consumer avec une RecursionError.
+    consumer avec une RecursionError. La profondeur (`MAX_DEPTH`) et le nombre de clés par
+    objet (`MAX_KEYS`) sont fixes ; la taille, le nombre de valeurs et la longueur des
+    chaînes peuvent être élargis pour un payload brut (`check_raw_payload`).
+
+    `storable` : refuse aussi ce que PostgreSQL ne sait pas stocker en JSONB (caractère NUL)
+    ou en UTF-8 (demi-surrogate isolé, que `json.loads` accepte pourtant).
     """
     size = 0
     nodes = 0
@@ -87,15 +99,17 @@ def check_bounds(value: object) -> None:
     while stack:
         item, depth, path = stack.pop()
         nodes += 1
-        if nodes > MAX_NODES:
-            raise OcsfValidationError([f"événement trop volumineux : plus de {MAX_NODES} valeurs"])
+        if nodes > max_nodes:
+            raise OcsfValidationError([f"événement trop volumineux : plus de {max_nodes} valeurs"])
         if depth > MAX_DEPTH + 1:
             raise OcsfValidationError([f"{path}: profondeur supérieure à {MAX_DEPTH}"])
         if isinstance(item, str):
-            if len(item) > MAX_STRING_LENGTH:
+            if len(item) > max_string_length:
                 raise OcsfValidationError(
-                    [f"{path}: chaîne de plus de {MAX_STRING_LENGTH} caractères"]
+                    [f"{path}: chaîne de plus de {max_string_length} caractères"]
                 )
+            if storable and not _storable(item):
+                raise OcsfValidationError([f"{path}: caractère non stockable"])
             size += len(item.encode("utf-8", errors="replace"))
         elif isinstance(item, Mapping):
             if len(item) > MAX_KEYS:
@@ -103,6 +117,8 @@ def check_bounds(value: object) -> None:
             for key, child in item.items():
                 if not isinstance(key, str) or len(key) > MAX_NAME_LENGTH:
                     raise OcsfValidationError([f"{path}: clé invalide ou trop longue"])
+                if storable and not _storable(key):
+                    raise OcsfValidationError([f"{path}: clé non stockable"])
                 size += len(key)
                 stack.append((child, depth + 1, f"{path}.{_safe_part(key)}"))
         elif isinstance(item, list | tuple):
@@ -112,8 +128,37 @@ def check_bounds(value: object) -> None:
                 stack.append((child, depth + 1, f"{path}[{index}]"))
         else:
             size += 8
-        if size > MAX_EVENT_BYTES:
-            raise OcsfValidationError([f"événement de plus de {MAX_EVENT_BYTES} octets"])
+        if size > max_bytes:
+            raise OcsfValidationError([f"événement de plus de {max_bytes} octets"])
+
+
+def _storable(text: str) -> bool:
+    if "\x00" in text:
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+# Payload brut (`raw_events.payload`) : mêmes profondeur et nombre de clés que l'OCSF, mais la
+# taille suit celle du body accepté par le webhook (256 Ko) au lieu des 32 Ko d'un événement.
+MAX_RAW_PAYLOAD_BYTES = 256 * 1024
+MAX_RAW_PAYLOAD_NODES = 16_384
+
+
+def check_raw_payload(value: object) -> None:
+    """Bornes d'un payload brut avant stockage : objet JSON, profondeur et clés bornées."""
+    if not isinstance(value, Mapping):
+        raise OcsfValidationError(["$: un objet JSON est attendu"])
+    check_bounds(
+        value,
+        max_bytes=MAX_RAW_PAYLOAD_BYTES,
+        max_nodes=MAX_RAW_PAYLOAD_NODES,
+        max_string_length=MAX_RAW_PAYLOAD_BYTES,
+        storable=True,
+    )
 
 
 # --- Types bornés ------------------------------------------------------------

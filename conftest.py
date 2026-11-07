@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
+import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clearsoc_db import migrate
@@ -96,3 +97,18 @@ async def app_sessions(db_urls: DatabaseUrls) -> AsyncIterator[async_sessionmake
     engine = create_engine(db_urls.app, pool_size=10, max_overflow=10)
     yield create_sessionmaker(engine)
     await engine.dispose()
+
+
+@pytest.fixture
+async def redis(redis_target: RedisTarget) -> AsyncIterator[aioredis.Redis]:
+    """Client du Redis jetable, vidé avant et après chaque test."""
+    client = aioredis.Redis(
+        host=redis_target.host,
+        port=redis_target.port,
+        password=redis_target.password,
+        decode_responses=True,
+    )
+    await client.flushall()
+    yield client
+    await client.flushall()
+    await client.aclose()

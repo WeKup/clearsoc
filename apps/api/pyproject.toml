@@ -3,7 +3,14 @@ name = "clearsoc-api"
 version = "0.1.0"
 description = "ClearSOC — API REST (FastAPI)"
 requires-python = ">=3.12,<3.13"
-dependencies = ["clearsoc-shared", "clearsoc-db", "clearsoc-queue", "clearsoc-connectors"]
+dependencies = [
+    "clearsoc-shared",
+    "clearsoc-db",
+    "clearsoc-queue",
+    "clearsoc-connectors",
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
 
 [tool.uv.sources]
 clearsoc-shared = { workspace = true }

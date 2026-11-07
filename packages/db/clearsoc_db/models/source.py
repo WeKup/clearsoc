@@ -17,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
-from clearsoc_shared.enums import Service, Severity, SourceStatus
+from clearsoc_shared.enums import IncidentOrigin, Service, Severity, SourceStatus
 
 from .base import Base, CreatedAtMixin, TenantMixin, enum_check, new_id
 
@@ -52,6 +52,8 @@ class Source(TenantMixin, CreatedAtMixin, Base):
     sync_state: Mapped[dict[str, Any]] = mapped_column(server_default="{}")
     # Données fictives du simulateur : jamais interrogée, seule éligible au LLM en niveau gratuit.
     is_demo: Mapped[bool] = mapped_column(server_default="false")
+    # Désactivée : plus interrogée, et son webhook refuse tout appel (même 401 qu'inconnue).
+    enabled: Mapped[bool] = mapped_column(server_default="true")
 
 
 class RawEvent(TenantMixin, Base):
@@ -67,6 +69,7 @@ class RawEvent(TenantMixin, Base):
         ),
         Index("ix_raw_events_payload", "payload", postgresql_using="gin"),
         Index("ix_raw_events_received_at", "received_at"),
+        enum_check("origin", IncidentOrigin),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
@@ -75,6 +78,8 @@ class RawEvent(TenantMixin, Base):
     payload: Mapped[dict[str, Any]]
     normalized: Mapped[dict[str, Any]]
     received_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    # `backfill` : récupéré dans l'historique de la source à sa connexion (recopié sur l'incident).
+    origin: Mapped[str] = mapped_column(Text, server_default=IncidentOrigin.LIVE.value)
 
 
 class Alert(TenantMixin, CreatedAtMixin, Base):
