@@ -38,7 +38,8 @@ VULN_HIGH_CVSS = 7.0
 class Signals:
     """Faits qui ne tiennent pas dans un seul événement, comptés avant la classification."""
 
-    # Échecs d'authentification de la même IP sur la fenêtre glissante, celui-ci compris.
+    # Échecs d'authentification de la même IP sur la fenêtre glissante : celui-ci compris pour un
+    # échec, ceux qui le précèdent pour une connexion réussie (R-BRUTEFORCE-SUCCESS).
     auth_failures_in_window: int = 0
 
 
@@ -83,6 +84,10 @@ def is_auth_failure(event: OcsfEvent) -> bool:
     return event.class_uid == OcsfClass.AUTHENTICATION and event.status_id == OcsfStatus.FAILURE
 
 
+def is_auth_success(event: OcsfEvent) -> bool:
+    return event.class_uid == OcsfClass.AUTHENTICATION and event.status_id == OcsfStatus.SUCCESS
+
+
 def source_ip(event: OcsfEvent) -> str | None:
     """L'IP d'origine : celle de l'endpoint source, sinon celle de l'acteur (déjà canonique)."""
     if event.src_endpoint is not None and event.src_endpoint.ip is not None:
@@ -97,6 +102,16 @@ def secret_exposed(event: OcsfEvent, _: Signals) -> bool:
     """Finding de secret ou de credential exposé. Toujours critique, même dans un dépôt
     privé (D-2)."""
     return is_finding(event) and has_finding_type(event, FindingType.SECRET_EXPOSED)
+
+
+def bruteforce_success(event: OcsfEvent, signals: Signals) -> bool:
+    """Connexion réussie depuis une IP qui vient de dépasser le seuil de brute force : plus de
+    10 échecs de la même IP, dans la même organisation, sur les 5 minutes qui précèdent."""
+    return (
+        is_auth_success(event)
+        and source_ip(event) is not None
+        and signals.auth_failures_in_window > BRUTEFORCE_THRESHOLD
+    )
 
 
 def vuln_critical(event: OcsfEvent, _: Signals) -> bool:
@@ -136,17 +151,20 @@ def bruteforce(event: OcsfEvent, signals: Signals) -> bool:
 
 
 R_SECRET_EXPOSED = "R-SECRET-EXPOSED"  # noqa: S105 - identifiant de règle, pas un secret
+R_BRUTEFORCE_SUCCESS = "R-BRUTEFORCE-SUCCESS"
 R_VULN_CRITICAL = "R-VULN-CRITICAL"
 R_VULN_HIGH = "R-VULN-HIGH"
 R_SOURCE_HIGH = "R-SOURCE-HIGH"
 R_PUBLIC_EXPOSURE = "R-PUBLIC-EXPOSURE"
 R_BRUTEFORCE = "R-BRUTEFORCE"
 
-# Ordre de priorité (D-2). R-VULN-HIGH suit R-VULN-CRITICAL (elles s'excluent) ;
+# Ordre de priorité (D-2). R-BRUTEFORCE-SUCCESS suit R-SECRET-EXPOSED (ajout du 2026-11-08) ;
+# R-VULN-HIGH suit R-VULN-CRITICAL (elles s'excluent) ;
 # R-PUBLIC-EXPOSURE passe après R-SOURCE-HIGH : une exposition que la source juge elle-même
 # élevée reste critique.
 RULES: tuple[Rule, ...] = (
     Rule(R_SECRET_EXPOSED, Severity.CRITICAL, secret_exposed),
+    Rule(R_BRUTEFORCE_SUCCESS, Severity.CRITICAL, bruteforce_success),
     Rule(R_VULN_CRITICAL, Severity.WARNING, vuln_critical),
     Rule(R_VULN_HIGH, Severity.WARNING, vuln_high),
     Rule(R_SOURCE_HIGH, Severity.CRITICAL, source_high),

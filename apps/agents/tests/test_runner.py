@@ -158,3 +158,11 @@ def test_settings_never_show_their_secrets() -> None:
     settings = AgentSettings.from_env(ENV)
     assert "clearsoc_app:x" not in repr(settings)
     assert ENV["ENCRYPTION_KEY"] not in repr(settings)
+
+
+def test_llm_provider_defaults_to_template_and_refuses_unavailable_ones() -> None:
+    assert AgentSettings.from_env(ENV).llm_provider == "template"
+    assert AgentSettings.from_env({**ENV, "LLM_PROVIDER": " Template "}).llm_provider == "template"
+    for name in ("gemini", "anthropic", "ollama"):
+        with pytest.raises(SettingsError, match="LLM_PROVIDER"):
+            AgentSettings.from_env({**ENV, "LLM_PROVIDER": name})

@@ -5,11 +5,15 @@
   sans elle, la purge ne tourne pas (avertissement au démarrage). Elle n'est jamais remplacée
   par `DATABASE_URL`, et elle doit en être différente.
 - `REDIS_URL`, `ENCRYPTION_KEY` (credentials des sources, pour le poller).
+- `LLM_PROVIDER` : provider de texte, `template` par défaut. Un provider inconnu ou pas encore
+  disponible (`gemini` avant l'étape 3.8, `anthropic`) est refusé au démarrage.
 """
 
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+
+from clearsoc_agents.llm.select import LLMConfigError, provider_named
 
 
 class SettingsError(RuntimeError):
@@ -30,6 +34,7 @@ class AgentSettings:
     redis_url: str = field(repr=False)
     encryption_key: str = field(repr=False)
     database_maintenance_url: str | None = field(default=None, repr=False)
+    llm_provider: str = "template"
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "AgentSettings":
@@ -40,7 +45,12 @@ class AgentSettings:
             redis_url=_required(env, "REDIS_URL"),
             encryption_key=_required(env, "ENCRYPTION_KEY"),
             database_maintenance_url=None if maintenance == "change-me" else maintenance,
+            llm_provider=env.get("LLM_PROVIDER", "").strip().lower() or "template",
         )
+        try:
+            provider_named(settings.llm_provider)
+        except LLMConfigError as exc:
+            raise SettingsError(str(exc)) from None
         if settings.database_maintenance_url == settings.database_url:
             raise SettingsError(
                 "DATABASE_MAINTENANCE_URL doit utiliser le rôle de maintenance, pas DATABASE_URL"

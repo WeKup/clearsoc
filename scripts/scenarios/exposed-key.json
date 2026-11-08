@@ -1,0 +1,41 @@
+{
+  "name": "exposed-key",
+  "description": "Clé d'accès AWS poussée dans un commit public, puis utilisée depuis une adresse externe sept minutes plus tard (6 min 47 s, arrondi comme dans les textes).",
+  "anchor": "2026-11-01T07:00:00Z",
+  "sources": {
+    "github": {"service": "github", "name": "acme-corp", "account": "acme-corp"},
+    "aws-prod": {"service": "aws", "name": "prod-eu-west-3", "account": "412958307716", "region": "eu-west-3"}
+  },
+  "events": [
+    {
+      "source": "github",
+      "event": {
+        "class_uid": 2004, "category_uid": 2, "activity_id": 1, "severity_id": 3,
+        "time": "2026-11-01T03:41:05Z",
+        "message": "Secret scanning alert #12: Amazon AWS Access Key ID in acme-corp/api-gateway",
+        "resource": {"type": "repository", "name": "acme-corp/api-gateway", "uid": "R_kgDOK2c91Q", "visibility": "public"},
+        "finding": {
+          "title": "Clé d'accès AWS exposée dans un commit public",
+          "types": ["secret-exposed"],
+          "file_path": "config/.env",
+          "commit_uid": "a3f9c1e7d2b84f6091c5e3a7b2d4f8e1c6a9b0d3",
+          "credential_uid": "AKIAIOSFODNN7EXAMPLE",
+          "validity": "active"
+        },
+        "metadata": {"service": "github", "product": "Secret scanning", "original_event_id": "secret-scanning-acme-corp/api-gateway-12"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 2004, "category_uid": 2, "activity_id": 1, "severity_id": 4,
+        "time": "2026-11-01T03:47:52Z",
+        "message": "GuardDuty UnauthorizedAccess:IAMUser/MaliciousIPCaller.Custom: ListBuckets by deploy-bot",
+        "actor": {"user": "deploy-bot", "credential_uid": "AKIAIOSFODNN7EXAMPLE"},
+        "src_endpoint": {"ip": "198.51.100.23", "geo": {"country_code": "NL", "country_name": "Pays-Bas", "lat": 52.37, "lon": 4.9}},
+        "finding": {"title": "Appel ListBuckets depuis une adresse de la liste de menaces (UnauthorizedAccess:IAMUser/MaliciousIPCaller.Custom)"},
+        "metadata": {"service": "aws", "product": "GuardDuty", "original_event_id": "guardduty-1d7f30"}
+      }
+    }
+  ]
+}

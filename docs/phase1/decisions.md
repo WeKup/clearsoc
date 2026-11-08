@@ -424,3 +424,96 @@ Il manque un élément : pas d'attaque, sans erreur. Une ligne fausse sur la car
 - deux journaux intacts.
 
 **Base (migration `0006_analyst`)** : `incidents.idempotency_key` (unique par organisation), `incident_alerts` unique par alerte, `attacks.alert_id` (clé étrangère composite, unique), index `incident_entities (organization_id, kind, value)` et `incidents (organization_id, last_seen)`, rôle `clearsoc_poller` et fonction `poller_list_sources()`.
+
+## Étape 2.7 — LLMProvider et templates (2026-11-08)
+
+**Ce qui est livré** (`apps/agents/clearsoc_agents/llm/`)
+- `IncidentText`, schéma strict commun à tous les providers : 2 à 4 raisons (D-25), 4 ou 5 étapes numérotées, longueurs bornées, texte brut uniquement. Il refuse `None`, `null`, `undefined` (hors d'une valeur citée entre guillemets), accolades, crochets, balisage HTML ou Markdown, retour à la ligne, double espace (insécables comprises), phrase vide, espace avant une virgule ou un point, et tout secret en clair. Une réponse de LLM invalide sera rejetée par le même contrôle (3.8).
+- Provider `template` (défaut), 7 templates : les 6 de la spec, plus **`public_exposure`** (ajout : sans lui, le bucket public et le pare-feu ouvert de la nuit de démo tomberaient sur `generic`). `ssh_bruteforce` couvre tout brute force et ne nomme un protocole que si la donnée le dit, ce qu'aucun champ OCSF de la Phase 1 ne fait.
+- Choix du template : règle principale de l'incident (la première par priorité parmi les règles de **toutes** ses alertes), puis forme de l'OCSF pour R-SOURCE-HIGH (finding `exfiltration` → `mass_download`, connexion réussie ou usage d'identité → `suspicious_login`). Un champ requis manque → `generic`. Un template qui lève ou produit un texte refusé → `generic`, puis un dernier recours de phrases fixes (`minimal`). Le rendu ne lève jamais : un défaut de template ne doit pas envoyer l'alerte en dead letter.
+- Variantes : 2 formulations par phrase clé, choisies par hash de `(phrase, identifiant public de l'incident)`.
+- Chaque raison porte un **fondement** (règle déclenchée ou fait observé de `FACTS`), non affiché, vérifié par les tests.
+- Sélection (`LLM_PROVIDER`, validé au démarrage des agents), repli sur `template`, disjoncteur (429 quota : ouverture immédiate pour `retry_after` ou 1 h, jamais de nouvel essai en boucle ; 3 échecs consécutifs : 5 min ; un seul essai à l'échéance), politique de données par incident, délai maximal. `gemini.py` et `anthropic.py` lèvent `NotImplementedError` et sont refusés à la configuration.
+- Masquage pour LLM (`masking.py`, utilisé en 3.8) : IP, e-mails et secrets → `IP_1`, `EMAIL_1`, `KEY_1`. Un secret revient sous sa forme masquée, jamais en clair. Un jeton inventé par le modèle invalide la réponse.
+
+**Branchement dans l'Analyst** : le texte est produit dans la transaction qui crée l'incident (complet dès sa création), puis **régénéré à chaque rattachement** à partir de toutes ses alertes (le déclencheur et les 99 plus récentes). `incident_text.py` (texte de base de 2.6b) est supprimé. L'appel LLM asynchrone reste pour 3.8.
+- **Défaut trouvé par le test de bout en bout** : au rattachement, lire `incident.public_id` (colonne calculée par la base, expirée par le flush) déclenchait un chargement paresseux interdit en async (`MissingGreenlet`) : les alertes rattachées partaient en dead letter. L'identifiant est désormais `f"inc-{number}"`, même formule que la colonne.
+
+**OCSF : champs ajoutés, tous facultatifs** (`clearsoc_shared/ocsf.py`). Sans eux, un template ne peut pas écrire « commit a3f9c1e », « corrigé en 0.32.6 » ou « 214 lectures en 3 minutes » sans inventer. Noms repris d'OCSF quand il existe un équivalent :
+- `count`, `start_time`, `end_time` (événement agrégé) ;
+- `actor.credential_uid` (clé utilisée) ;
+- `resource.visibility` (`public` / `private` / `internal`) ;
+- `finding.package` (`name`, `version`, `fixed_in_version`), `finding.file_path`, `finding.commit_uid`, `finding.credential_uid`, `finding.validity` (`active` / `inactive`) ;
+- `FindingType.EXFILTRATION`, qui choisit le texte et ne change pas la sévérité.
+
+Le tableau « ce que lisent les templates » est dans `docs/connector-template.md`, pour les connecteurs de 3.1 et 3.2.
+
+**Données sensibles et données hostiles**
+- Tables qui nomment des fournisseurs, hors des agents (règle d'or) : `clearsoc_shared/redact.py` (formats de secrets, masquage 4 + 4 au plus, longueur du masque fixe) et `clearsoc_shared/credentials.py` (type de secret → libellé, genre, gestes de révocation). Le test d'architecture a d'ailleurs refusé un « AWS » laissé dans un exemple de docstring.
+- Toute valeur lue dans un log passe par `clean()` : secrets masqués, `{}[]<>`, accent grave, astérisque et barre oblique inverse remplacés par un équivalent sans effet (`*` → `✱`, `[x]` → `(x)`), troncature entre deux mots avec « … », valeur sans lettre ni chiffre considérée comme absente.
+
+**CISA KEV** (R-2) : instantané réduit (CVE, date d'ajout, usage par rançongiciel), 127 Ko, versionné avec sa version et sa date (`llm/data/cisa_kev.json`, version 2026.11.06, 1 769 CVE). Rafraîchi par `uv run python -m scripts.refresh_kev` (`--check` pour comparer), seul appel réseau, vers l'URL CISA en dur. Constat : CVE-2023-4863 (libwebp) y figure, **CVE-2024-6387 (regreSSHion) et CVE-2025-29927 (Next.js) non** : leurs textes disent qu'elles n'y figurent pas, à la date de l'instantané.
+
+**Scénarios** (`scripts/scenarios/*.json`) : 6 scénarios OCSF (`night`, `quiet`, `ssh-bruteforce`, `exposed-key`, `mass-download`, `cve-critical`), IP RFC 5737, géolocalisation fournie, rafales décrites par `repeat` (expansion déterministe). `night` donne 2 critiques et 5 à surveiller, et laisse 2 sources sans incident. Rejeu en mémoire (`scripts/scenarios/offline.py`) pour l'aperçu et les golden ; le test `test_scenarios_pipeline.py` vérifie que le vrai pipeline (ingest, Triage, Analyst, base) produit **exactement** les mêmes incidents et textes.
+
+**Limites connues, à trancher plus tard**
+- ~~**Clé exposée puis utilisée = deux incidents.**~~ Levée le jour même : corrélation sur l'empreinte de la credential (voir « Corrections après relecture » ci-dessous).
+- **Brute force : un minimum, pas un total.** Une alerte porte le plus grand nombre d'échecs vu sur 5 minutes glissantes : le texte écrit « au moins 231 échecs en 5 minutes », jamais « 412 échecs ». Le nombre de comptes visés n'est pas connu (agrégation).
+- **Compte figé entre deux alertes** : le Triage met à jour une alerte de brute force sans la republier (2.6a), et le texte n'est régénéré qu'au rattachement d'une nouvelle alerte. Le compte affiché est celui du dernier rattachement, toujours un minimum vrai.
+- **Variantes et simulateur** : la formulation dépend du numéro d'incident. Deux lancements du simulateur donnent les mêmes textes seulement si les numéros sont les mêmes (à traiter en 3.4 avec `--reset`).
+
+**Tests** (aucun réseau) : schéma (17 motifs interdits), français (nombres, pluriels 0/1/n, dates au format de `lib/format.ts`, durées, contractions), masquage des secrets et types de credentials, KEV (dont une propriété sur 200 CVE générées : jamais « exploitée » hors instantané), propriétés Hypothesis (400 incidents par propriété, valeurs hostiles et secrets glissés partout : rendu sans repli caché, aucun motif interdit, aucun secret en clair, pas de « 1 échecs », raison ↔ règle ou fait vrai, déterminisme), repli `generic` pour chaque champ requis manquant, disjoncteur et repli, golden syrupy par scénario, bout en bout sur Docker.
+- **Défauts trouvés par Hypothesis pendant l'étape** : une IPv6 (`2001:db8::7`) prise pour une phrase vide, un titre réduit à « . » qui faisait écrire « None » dans une raison, un incident d'exposition avec une seule raison, une ligne d'un caractère refusée. Tous corrigés.
+
+### 2.7 — Corrections après relecture de Maxime (2026-11-08)
+
+**Nouvelle règle R-BRUTEFORCE-SUCCESS (critique)**, placée juste après R-SECRET-EXPOSED. Ordre complet : R-SECRET-EXPOSED > **R-BRUTEFORCE-SUCCESS** > R-VULN-CRITICAL > R-VULN-HIGH > R-SOURCE-HIGH > R-PUBLIC-EXPOSURE > R-BRUTEFORCE > info.
+- Condition : connexion réussie (`class_uid = 3002`, `status_id = 1`) depuis une IP qui a fait **plus de 10 échecs** dans la **même organisation** sur les 5 minutes qui précèdent (bornes incluses).
+- Le Triage lit le compteur existant `(organisation, IP)` par `AuthFailureCounter.count()` : lecture seule (`ZCOUNT`), une connexion réussie n'alimente jamais le compteur.
+- Tests : unitaires (positif, négatif, 10 contre 11, sans IP, position dans l'ordre) et sur le vrai compteur Redis (positif, 10 échecs, fenêtre de 5 min pile contre 5 min et 1 ms, autre organisation, autre IP, lecture sans écriture). Le test de propriété sur la sévérité (2 000 événements, connexions réussies et 0 à 40 échecs compris) passe toujours : la règle gagnante n'est jamais moins grave qu'une autre règle déclenchée.
+- La connexion réussie rejoint l'incident de brute force (même IP) et le fait passer en critique. Elle place aussi une attaque `brute-force` sur la carte.
+- Template `ssh_bruteforce` : niveau Critique et raison propre à la règle (« cela peut indiquer qu'un mot de passe a été trouvé »). Si une connexion réussie est reliée sans que la règle ait déclenché (hors fenêtre), elle est citée comme fait, au niveau Attention. Le template prend l'adresse **du brute force**, pas la première adresse de l'incident : Hypothesis a trouvé un incident à deux adresses où la connexion critique était ignorée.
+
+**Corrélation sur la credential** (migration `0007_credential_entities`).
+- Nouveau type d'entité `credential` dans `incident_entities`. La valeur est `hmac-sha256:` + `HMAC-SHA256(organizations.entity_salt, identifiant)`, et **jamais l'identifiant**. Une contrainte CHECK refuse toute autre forme : une valeur en clair est rejetée par la base (testé).
+- `organizations.entity_salt` : 64 caractères aléatoires par organisation, tirés à la création (`gen_random_uuid`, natif). La même clé dans deux organisations donne deux empreintes sans rapport. Le rôle applicatif ne peut pas modifier le sel (testé).
+- Sources des identifiants : `finding.credential_uid` (secret exposé) et `actor.credential_uid` (clé utilisée). La corrélation garde ses garanties : même organisation (filtre explicite et RLS, testé aussi en superuser avec un sel forcé identique), même chaîne, 15 minutes (bornes testées), jamais un incident résolu. Une autre clé ne corrèle pas.
+- L'affichage reste masqué (`AKIA••••MPLE`), lu dans l'événement.
+- Contrat pour les connecteurs (3.1, 3.2) : **le même identifiant des deux côtés** (l'ID de la clé d'accès, jamais le secret). Une valeur masquée ne corrèle qu'avec la même valeur masquée.
+- Conséquences sur les scénarios. `exposed-key` donne **un** incident critique à deux alertes. Dans `night`, la clé exposée et la lecture massive du bucket se rejoignent (l'histoire d'inc-4821) ; pour garder 2 critiques et 5 à surveiller, `night` gagne un brute force SSH suivi d'une connexion réussie sur le bastion (02:20 → 02:25 UTC, hors de la fenêtre de 15 min de l'alerte regreSSHion de 01:04, qui vise la même machine).
+- La limite « clé exposée puis utilisée = deux incidents » de la section précédente est donc levée.
+
+**Titres rédigés par les templates.**
+- `IncidentText.title` : 10 à 80 caractères, mêmes contrôles que le reste du texte. Le titre nomme la ressource, l'adresse ou la CVE (« Bucket acme-prod-exports exposé publiquement », « CVE-2023-4863 : sharp vulnérable dans acme-corp/web-app »), jamais le texte brut de la source.
+- Les valeurs y sont raccourcies (36 caractères), puis le titre est borné à 80 avec « … ».
+- L'Analyst écrit ce titre sur l'incident, à la création et à chaque rattachement. **Le titre brut reste dans l'alerte (`alerts.title`) et dans la chronologie (`incident_timeline.title`)**. L'aperçu l'affiche sous chaque incident.
+- Tests : longueur, absence de mots anglais des titres bruts, titre différent du titre brut, cohérence avec le template (une CVE en tête pour une vulnérabilité, « exposé publiquement » pour une exposition…), nom très long.
+
+**Textes corrigés**
+- Débit : calculé sur la **durée affichée** (`fr.displayed_minutes`, même arrondi que `fr.duration`) : « 214 lectures en 3 minutes, soit environ 71 par minute ». Test de propriété : le débit écrit vaut toujours le nombre affiché divisé par la durée affichée. Défaut trouvé par ce test : « le rythme est celui d'un script » s'écrivait aussi pour 1 lecture par minute. Il ne s'écrit plus qu'à partir de 20 lectures par minute.
+- KEV : « aucune exploitation n'y est recensée » ; « des outils d'attaque existent déjà » est retiré.
+- « c'est le signe qu'un mot de passe a été trouvé » → « cela peut indiquer qu'un mot de passe a été trouvé ».
+- Playbook `exposed_secret` : l'étape 1 crée la nouvelle clé. L'étape « Stocker le secret hors du dépôt » porte sur le gestionnaire de secrets et le retrait du fichier, sans redire « créez un nouveau secret ». Quand la clé a servi à lire un bucket, une étape « Lister les données lues » prend la place de la prévention.
+- « dans le code issu du dépôt X » → « le risque réel dépend de l'usage que fait le dépôt X du paquet next ».
+- Dates : « 1er nov. », « 6 nov. ». **Écart assumé** avec `formatTimestampUtc` du front (« 01 nov. ») : les textes suivent l'usage français, le front garde son format pour les colonnes alignées.
+
+### 2.7 — Seconde relecture des textes (2026-11-08)
+
+**Corrections**
+- **Brute force** : « le seuil a été franchi à N reprises en M minutes (de X à Y UTC) ». Les fenêtres de 5 minutes se chevauchent : « N périodes de 5 minutes » était faux. M se lit sur les heures affichées (`fr.displayed_span_minutes`, secondes ignorées), passage de minuit compris : de 23:49 à 00:06, 17 minutes (testé).
+- **Connexion réussie après brute force** : un seul point explique le lien et le niveau Critique ; l'étape « Couper la session » parle des sessions « éventuellement encore ouvertes ».
+- **Exposition attaquée** : « déjà visée » (des tentatives ne sont pas une exploitation). L'impact n'affirme plus l'absence d'autres protections : « tant que l'exposition dure, l'accès repose sur la solidité de ces mots de passe ».
+- **Audit d'une exposition** selon la ressource : bucket → « toute lecture ou écriture », instance, machine ou base → « toute connexion », sinon « tout accès ».
+- **Vulnérabilité** :
+  - « Évaluer l'exposition » : « sur l'instance X », ou « dans les services construits depuis le dépôt X » (un dépôt n'est pas atteignable) ;
+  - « Redémarrer le service » : « redémarrez les services qui utilisent le paquet P sur l'instance X ».
+- **Secret** : « remplacez-la dans config/.env par une référence à ce secret ».
+- **Lecture massive** : « la question est de savoir quelles données ».
+- **Scénarios triés par heure au chargement** (tri stable). Les événements de `night` ajoutés à 02:20 étaient rejoués après ceux de 03:41 : les numéros d'incident ne suivaient plus l'ordre de détection. Un test vérifie, pour chaque scénario, que les numéros croissants vont avec des dates de détection croissantes. Le simulateur (3.4) doit garder cet ordre.
+  - Effet de bord : dans `night`, le brute force du bastion devient inc-1005 et la clé exposée inc-1006. Les variantes dépendant du numéro, deux phrases de ces incidents changent de formulation (choix déterministe, aucun fait modifié).
+- **Délai entre exposition et usage** : il est toujours calculé de la même façon, depuis l'heure de l'événement d'usage, arrondi à la minute la plus proche (comme toutes les durées). `exposed-key` : ListBuckets à 03:47:52, soit 6 min 47 s → « sept minutes ». `night` n'a pas de ListBuckets : le premier usage est la lecture massive de 03:49:10, soit 8 min 05 s → « huit minutes ». La description du scénario disait « six » : corrigée.
+
+**Notés, sans changement en Phase 1** (détails dans `docs/phase2-backlog.md`)
+- Une ressource exposée **et** attaquée reste au niveau Attention : à rediscuter avec les règles de Phase 2.
+- Une faille du catalogue KEV reste au niveau Attention : idem.
+- Backlog « Vulnérabilités qui comptent » : croiser les CVE d'une ressource avec les incidents sur cette même ressource (bastion-prod-01 : CVE-2024-6387 et brute force réussi dans `night`).

@@ -26,7 +26,8 @@ from agents_support import (
 )
 from clearsoc_agents.analyst import AnalystAgent
 from clearsoc_agents.correlation import CORRELATION_WINDOW
-from clearsoc_agents.incident_text import RULE_REASONS
+from clearsoc_agents.llm.context import build_context
+from clearsoc_agents.llm.template import TemplateProvider
 from clearsoc_agents.triage import TriageAgent
 from clearsoc_connectors.ingest import ingest
 from clearsoc_db.models import (
@@ -69,7 +70,7 @@ async def test_created_incident_is_complete(
     [incident] = await incidents_of(app_sessions, source.organization_id)
     assert incident.public_id == "inc-1000"
     assert (incident.title, incident.severity, incident.status) == (
-        "Appel API anormal",
+        f"Activité du compte deploy-bot depuis {ATTACKER_IP}",
         "critical",
         "open",
     )
@@ -77,19 +78,23 @@ async def test_created_incident_is_complete(
     assert incident.first_seen == incident.last_seen == T0
     assert incident.trigger_source_id == source.source_id
     assert incident.idempotency_key == f"alert:{message.alert_id}"
-    # Une raison par règle déclenchée, rien d'autre.
-    assert incident.reasoning == [RULE_REASONS["R-SOURCE-HIGH"]]
-    assert incident.summary_json == {
-        "happened": "Appel API anormal",
-        "impact": "Gravité critique : une action rapide est recommandée.",
-        "exposed": {
-            "heading": "Éléments concernés",
-            "lines": ["Compte : deploy-bot", f"Adresse IP : {ATTACKER_IP}"],
-        },
-    }
-    assert incident.playbook_json == []  # étapes propres à la ressource : 2.7
+    # Texte du provider `template` (2.7) : un usage d'identité jugé grave par la source.
+    assert incident.summary_json["happened"].startswith(
+        f"Le compte deploy-bot a agi depuis {ATTACKER_IP}"
+    )
+    assert incident.summary_json["exposed"]["heading"] == "Identité concernée"
+    assert incident.reasoning[0] == (
+        "La source juge l'événement grave : « Appel API anormal », au niveau de gravité élevé."
+    )
+    assert [step["id"] for step in incident.playbook_json] == [
+        "step-1",
+        "step-2",
+        "step-3",
+        "step-4",
+    ]
+    assert "deploy-bot" in incident.playbook_json[0]["description"]
     [step] = await rows_of(app_sessions, source.organization_id, IncidentTimelineEvent)
-    assert (step.at, step.title, step.is_trigger) == (T0, "Appel API anormal", True)
+    assert (step.at, step.title, step.is_trigger) == (T0, "Appel API anormal", True)  # brut
     assert (step.source_service, step.source_name) == ("aws", "prod-eu-west-3")
     [created] = await rows_of(app_sessions, source.organization_id, IncidentActivity)
     assert (created.action, created.actor_type, created.actor_id) == ("created", "agent", "analyst")
@@ -161,13 +166,16 @@ async def test_attached_alert_updates_the_incident(
     [incident] = await incidents_of(app_sessions, source.organization_id)
     assert incident.alert_count == 2
     assert incident.severity == "critical"
-    assert incident.title == "Accès public"  # le titre reste celui du déclencheur
+    # Le titre est rédigé par le template de l'incident (secret exposé, la règle principale) ;
+    # le titre brut de chaque alerte reste dans la chronologie.
+    assert incident.title == "Secret exposé dans acme-exports"
     assert incident.first_seen == T0
     assert incident.last_seen == T0 + 5 * minute
-    assert incident.reasoning == [
-        RULE_REASONS["R-SECRET-EXPOSED"],
-        RULE_REASONS["R-PUBLIC-EXPOSURE"],
-    ]
+    # Le texte suit l'incident : celui d'un secret exposé, avec la raison de l'exposition.
+    assert incident.summary_json["exposed"]["heading"] == "Secret concerné"
+    assert incident.reasoning[-1] == (
+        "Le bucket acme-exports est exposé à Internet : « Accès public »."
+    )
     timeline = await rows_of(app_sessions, source.organization_id, IncidentTimelineEvent)
     assert sorted((t.source_service, t.is_trigger) for t in timeline) == [
         ("aws", True),
@@ -278,7 +286,9 @@ async def test_info_alert_joins_a_correlated_incident_without_raising_it(
     await analyst.process(_d(info, 2))
     [incident] = await incidents_of(app_sessions, source.organization_id)
     assert (incident.alert_count, incident.severity) == (2, "warning")
-    assert incident.reasoning == [RULE_REASONS["R-VULN-HIGH"]]  # l'info n'apporte aucune raison
+    # L'info rejoint l'incident sans y ajouter de raison : seule R-VULN-HIGH a déclenché.
+    assert all("4,0" not in r and "3,1" not in r for r in incident.reasoning)
+    assert sum(r.startswith("Le score CVSS") for r in incident.reasoning) == 1
 
 
 async def test_suppressed_alert_is_ignored(
@@ -381,3 +391,48 @@ async def test_incidents_are_only_written_through_the_analyst_session(
     async with tenant_session(app_sessions, source.organization_id) as session:
         org_ids = set((await session.execute(select(Incident.organization_id))).scalars())
     assert org_ids == {source.organization_id}
+
+
+async def test_text_is_the_template_text_of_the_whole_incident(
+    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+) -> None:
+    """Le texte stocké est exactement celui du provider pour les alertes de l'incident."""
+    source = await create_org_with_source(app_sessions, name="prod-eu-west-3")
+    first = await make_alert(triage, app_sessions, redis, source, detection())
+    second = await make_alert(triage, app_sessions, redis, source, detection(at=T0 + 2 * minute))
+    await analyst.process(_d(first))
+    await analyst.process(_d(second, 2))
+    [incident] = await incidents_of(app_sessions, source.organization_id)
+    assert incident.text_source == "template"
+    assert incident.alert_count == 2
+    expected = (
+        TemplateProvider()
+        .render(
+            build_context(
+                "inc-1000",
+                [await _facts_of(app_sessions, source.organization_id, m) for m in (first, second)],
+                is_demo=False,
+            )
+        )
+        .text
+    )
+    assert incident.summary_json == expected.summary_json()
+    assert incident.reasoning == list(expected.reasoning)
+    assert incident.playbook_json == expected.playbook_json()
+
+
+async def _facts_of(sessions: Sessions, org: uuid.UUID, message: StreamMessage) -> Any:
+    from clearsoc_agents.analyst import _alert_facts
+    from clearsoc_db.models import RawEvent
+    from clearsoc_shared.ocsf import parse_ocsf
+
+    async with tenant_session(sessions, org) as session:
+        alert = (
+            await session.execute(select(Alert).where(Alert.id == message.alert_id))
+        ).scalar_one()
+        raw = (
+            await session.execute(
+                select(RawEvent.normalized).where(RawEvent.id == alert.raw_event_id)
+            )
+        ).scalar_one()
+    return _alert_facts(alert, parse_ocsf(raw), "prod-eu-west-3")

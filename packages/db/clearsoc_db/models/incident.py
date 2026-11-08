@@ -7,6 +7,7 @@ from typing import Any
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     ARRAY,
+    CheckConstraint,
     Computed,
     ForeignKey,
     ForeignKeyConstraint,
@@ -144,9 +145,14 @@ class IncidentEntity(TenantMixin, Base):
             ondelete="CASCADE",
         ),
         UniqueConstraint("incident_id", "kind", "value"),
-        # Corrélation : les incidents qui partagent une IP ou une ressource.
+        # Corrélation : les incidents qui partagent une IP, une ressource ou une credential.
         Index("ix_incident_entities_lookup", "organization_id", "kind", "value"),
         enum_check("kind", EntityKind),
+        # Une credential n'est stockée qu'en empreinte (0007), jamais en clair.
+        CheckConstraint(
+            "kind <> 'credential' OR value ~ '^hmac-sha256:[0-9a-f]{64}$'",
+            name="credential_fingerprint",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)

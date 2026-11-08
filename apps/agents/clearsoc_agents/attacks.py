@@ -18,7 +18,12 @@ import ipaddress
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from clearsoc_agents.rules import R_BRUTEFORCE, has_finding_type, is_auth_failure
+from clearsoc_agents.rules import (
+    R_BRUTEFORCE,
+    R_BRUTEFORCE_SUCCESS,
+    has_finding_type,
+    is_auth_failure,
+)
 from clearsoc_agents.text import bounded
 from clearsoc_shared.enums import AttackType, Severity
 from clearsoc_shared.ocsf import FindingType, OcsfEvent
@@ -54,7 +59,7 @@ async def no_geolocation(ip: str) -> GeoPoint | None:
 
 
 def attack_type(event: OcsfEvent, rule_ids: list[str] | tuple[str, ...]) -> AttackType | None:
-    if R_BRUTEFORCE in rule_ids or is_auth_failure(event):
+    if R_BRUTEFORCE in rule_ids or R_BRUTEFORCE_SUCCESS in rule_ids or is_auth_failure(event):
         return AttackType.BRUTE_FORCE
     if has_finding_type(event, FindingType.DDOS):
         return AttackType.DDOS

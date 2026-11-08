@@ -7,6 +7,7 @@ import pytest
 from agents_support import auth_failure, event, exposure_finding, secret_finding, vuln_finding
 from clearsoc_agents.rules import (
     R_BRUTEFORCE,
+    R_BRUTEFORCE_SUCCESS,
     R_PUBLIC_EXPOSURE,
     R_SECRET_EXPOSED,
     R_SOURCE_HIGH,
@@ -24,6 +25,7 @@ from clearsoc_shared.ocsf import OcsfEvent
 def test_priority_order_is_the_one_decided() -> None:
     assert [r.id for r in RULES] == [
         R_SECRET_EXPOSED,
+        R_BRUTEFORCE_SUCCESS,
         R_VULN_CRITICAL,
         R_VULN_HIGH,
         R_SOURCE_HIGH,

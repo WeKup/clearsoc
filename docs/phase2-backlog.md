@@ -35,6 +35,19 @@
 | Accès et départ | `incident_entities`, `memberships`, nouveau routeur `routers/access.py` |
 | Couverture | Page front lue depuis `GET /connectors` |
 
+## Notes issues de la relecture des textes (2026-11-08)
+
+- **Vulnérabilités qui comptent : croiser les CVE d'une ressource avec ses incidents.** Une CVE
+  pèse plus lourd quand la même ressource est attaquée. Exemple du scénario `night` :
+  bastion-prod-01 porte CVE-2024-6387 (regreSSHion, inc-1004) **et** subit un brute force suivi
+  d'une connexion réussie (inc-1005). En Phase 1, les deux incidents restent séparés (plus de
+  15 minutes d'écart) et rien ne les rapproche.
+- **Niveaux à rediscuter avec les règles de Phase 2** :
+  - une ressource exposée **et** attaquée (exposition publique + brute force corrélé, sans
+    connexion réussie) reste au niveau Attention ;
+  - une faille présente au catalogue CISA KEV reste au niveau Attention (R-VULN-HIGH ou
+    R-VULN-CRITICAL), comme toute vulnérabilité.
+
 ## Barre latérale cible
 
 Incidents, Sources, Accès, Vulnérabilités, Pièges, Règles, Couverture, Rapports.

@@ -70,9 +70,11 @@ async def test_events_become_alerts_then_incidents_in_the_right_organization(
 
     # --- A : deux incidents ---
     secret, bruteforce = sorted(
-        await incidents_of(app_sessions, org_a), key=lambda i: i.title.startswith("Échecs")
+        await incidents_of(app_sessions, org_a), key=lambda i: "exposé" not in i.title
     )
-    assert bruteforce.title == "Échecs d'authentification répétés depuis la même adresse IP"
+    # Titres rédigés par les templates (2.7) ; le titre brut reste dans la chronologie.
+    assert "exposé" in secret.title
+    assert ATTACKER_IP in bruteforce.title
     assert bruteforce.severity == "critical"  # la détection « High » l'a fait monter
     assert bruteforce.alert_count == 2
     assert bruteforce.trigger_source_id == prod.source_id

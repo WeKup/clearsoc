@@ -74,6 +74,8 @@ class EntityKind(StrEnum):
     USER = "user"
     IP = "ip"
     RESOURCE = "resource"
+    # Identité d'une clé ou d'un jeton, stockée en empreinte salée, jamais en clair (0007).
+    CREDENTIAL = "credential"
 
 
 class ActorType(StrEnum):

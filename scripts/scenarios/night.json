@@ -1,0 +1,198 @@
+{
+  "name": "night",
+  "description": "Nuit mixte : 2 incidents critiques, 5 à surveiller, le reste en information. Deux sources restent sans incident (« RAS sur 2 sources »).",
+  "anchor": "2026-11-01T07:00:00Z",
+  "sources": {
+    "github": {"service": "github", "name": "acme-corp", "account": "acme-corp"},
+    "aws-prod": {"service": "aws", "name": "prod-eu-west-3", "account": "412958307716", "region": "eu-west-3"},
+    "aws-staging": {"service": "aws", "name": "staging-eu-west-1", "account": "771248930155", "region": "eu-west-1"},
+    "gcp-analytics": {"service": "gcp", "name": "acme-analytics-prod", "account": "acme-analytics-prod", "region": "europe-west1"},
+    "grafana": {"service": "webhook", "name": "grafana-alerts", "account": "webhook"}
+  },
+  "events": [
+    {
+      "source": "github",
+      "event": {
+        "class_uid": 2002, "category_uid": 2, "activity_id": 1, "severity_id": 4,
+        "time": "2026-10-31T22:30:41Z",
+        "message": "Dependabot alert #41 opened: sharp vulnerability in libwebp dependency CVE-2023-4863",
+        "resource": {"type": "repository", "name": "acme-corp/web-app", "uid": "R_kgDOJx7b2A", "visibility": "private"},
+        "finding": {
+          "title": "sharp vulnerability in libwebp dependency CVE-2023-4863",
+          "cvss_score": 8.8, "cve_uids": ["CVE-2023-4863"],
+          "package": {"name": "sharp", "version": "0.32.5", "fixed_in_version": "0.32.6"},
+          "file_path": "services/image-renderer/package.json"
+        },
+        "metadata": {"service": "github", "product": "Dependabot", "original_event_id": "dependabot-acme-corp/web-app-41"}
+      }
+    },
+    {
+      "source": "gcp-analytics",
+      "event": {
+        "class_uid": 2003, "category_uid": 2, "activity_id": 1, "severity_id": 3,
+        "time": "2026-10-31T22:58:10Z",
+        "message": "OPEN_POSTGRES_PORT: firewall rule allow-postgres-debug allows tcp:5432 from 0.0.0.0/0",
+        "actor": {"user": "m.leroy@acme.example"},
+        "resource": {"type": "compute-instance", "name": "analytics-db-01", "uid": "projects/acme-analytics-prod/zones/europe-west1-b/instances/analytics-db-01"},
+        "finding": {"title": "Port PostgreSQL 5432 ouvert à 0.0.0.0/0 par la règle allow-postgres-debug", "types": ["public-exposure"]},
+        "metadata": {"service": "gcp", "product": "Security Command Center", "original_event_id": "scc-open-postgres-port-7f21"}
+      }
+    },
+    {
+      "source": "gcp-analytics",
+      "repeat": {"count": 85, "every_seconds": 3.5},
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 2, "severity_id": 2,
+        "time": "2026-10-31T23:04:30Z",
+        "message": "FATAL: password authentication failed for user \"postgres\"",
+        "actor": {"user": "postgres"},
+        "src_endpoint": {"ip": "192.0.2.150", "geo": {"country_code": "RU", "country_name": "Russie", "lat": 55.75, "lon": 37.62}},
+        "resource": {"type": "compute-instance", "name": "analytics-db-01", "uid": "projects/acme-analytics-prod/zones/europe-west1-b/instances/analytics-db-01"},
+        "metadata": {"service": "gcp", "product": "Cloud Logging", "original_event_id": "pg-auth-192.0.2.150"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "repeat": {"count": 412, "every_seconds": 1.3, "vary": {"actor.user": ["p.moreau", "dev-intern", "ci-legacy", "j.martin", "admin", "s.bernard", "l.petit", "root", "a.dubois", "deploy", "c.roux", "billing", "t.leroy", "n.garnier", "e.faure", "support", "m.girard", "ops", "r.andre", "k.mercier", "b.blanc", "qa", "f.guerin", "h.boyer", "i.lemaire", "data-eng", "v.colin", "y.vidal", "g.caron", "o.picard", "u.roger", "w.lucas", "x.brun", "z.henry", "backup", "monitoring", "test"]}},
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 2, "severity_id": 2,
+        "time": "2026-10-31T23:49:20Z",
+        "message": "ConsoleLogin Failure: Failed authentication",
+        "actor": {"user": "p.moreau"},
+        "src_endpoint": {"ip": "203.0.113.77", "geo": {"country_code": "VN", "country_name": "Viêt Nam", "lat": 10.82, "lon": 106.63}},
+        "resource": {"type": "cloud-account", "name": "412958307716"},
+        "metadata": {"service": "aws", "product": "CloudTrail", "original_event_id": "consolelogin-203.0.113.77"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 2003, "category_uid": 2, "activity_id": 1, "severity_id": 3,
+        "time": "2026-11-01T00:41:12Z",
+        "message": "IAM Access Analyzer: bucket acme-prod-exports allows s3:GetObject to Principal *",
+        "actor": {"user": "deploy-bot"},
+        "resource": {"type": "s3-bucket", "name": "acme-prod-exports", "uid": "arn:aws:s3:::acme-prod-exports"},
+        "finding": {"title": "Bucket lisible par tous : la politique autorise s3:GetObject à n'importe quel principal", "types": ["public-exposure"]},
+        "metadata": {"service": "aws", "product": "IAM Access Analyzer", "original_event_id": "access-analyzer-5c0e9a"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 2002, "category_uid": 2, "activity_id": 1, "severity_id": 5,
+        "time": "2026-11-01T01:04:00Z",
+        "message": "Inspector finding: CVE-2024-6387 - openssh-server on i-0b3f6c2a9d41e7085",
+        "resource": {"type": "ec2-instance", "name": "bastion-prod-01", "uid": "i-0b3f6c2a9d41e7085"},
+        "finding": {
+          "title": "CVE-2024-6387 - openssh-server",
+          "cvss_score": 8.1, "cve_uids": ["CVE-2024-6387"],
+          "package": {"name": "openssh-server", "version": "1:9.2p1-2+deb12u2", "fixed_in_version": "1:9.2p1-2+deb12u3"}
+        },
+        "metadata": {"service": "aws", "product": "Inspector", "original_event_id": "inspector-9e1b77"}
+      }
+    },
+    {
+      "source": "github",
+      "event": {
+        "class_uid": 2004, "category_uid": 2, "activity_id": 1, "severity_id": 3,
+        "time": "2026-11-01T03:41:05Z",
+        "message": "Secret scanning alert #12: Amazon AWS Access Key ID in acme-corp/api-gateway",
+        "resource": {"type": "repository", "name": "acme-corp/api-gateway", "uid": "R_kgDOK2c91Q", "visibility": "public"},
+        "finding": {
+          "title": "Clé d'accès AWS exposée dans un commit public",
+          "types": ["secret-exposed"],
+          "file_path": "config/.env",
+          "commit_uid": "a3f9c1e7d2b84f6091c5e3a7b2d4f8e1c6a9b0d3",
+          "credential_uid": "AKIAIOSFODNN7EXAMPLE",
+          "validity": "active"
+        },
+        "metadata": {"service": "github", "product": "Secret scanning", "original_event_id": "secret-scanning-acme-corp/api-gateway-12"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 2004, "category_uid": 2, "activity_id": 1, "severity_id": 4,
+        "time": "2026-11-01T03:49:10Z",
+        "message": "GuardDuty Exfiltration:S3/AnomalousBehavior on acme-prod-uploads by deploy-bot",
+        "actor": {"user": "deploy-bot", "credential_uid": "AKIAIOSFODNN7EXAMPLE"},
+        "src_endpoint": {"ip": "198.51.100.23", "geo": {"country_code": "NL", "country_name": "Pays-Bas", "lat": 52.37, "lon": 4.9}},
+        "resource": {"type": "s3-bucket", "name": "acme-prod-uploads", "uid": "arn:aws:s3:::acme-prod-uploads"},
+        "finding": {"title": "Lecture anormale d'objets S3 par deploy-bot (Exfiltration:S3/AnomalousBehavior)", "types": ["exfiltration"]},
+        "count": 214,
+        "start_time": "2026-11-01T03:49:10Z",
+        "end_time": "2026-11-01T03:52:04Z",
+        "metadata": {"service": "aws", "product": "GuardDuty", "original_event_id": "guardduty-4ac8e1"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "repeat": {"count": 150, "every_seconds": 2, "vary": {"actor.user": ["root", "admin", "ubuntu", "deploy", "git", "ec2-user"]}},
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 2, "severity_id": 2,
+        "time": "2026-11-01T02:20:00Z",
+        "message": "sshd: Failed password for invalid user from 203.0.113.42 port 52144 ssh2",
+        "actor": {"user": "root"},
+        "src_endpoint": {"ip": "203.0.113.42", "geo": {"country_code": "CN", "country_name": "Chine", "lat": 31.23, "lon": 121.47}},
+        "resource": {"type": "ec2-instance", "name": "bastion-prod-01", "uid": "i-0b3f6c2a9d41e7085"},
+        "metadata": {"service": "aws", "product": "CloudWatch Logs (sshd)", "original_event_id": "sshd-203.0.113.42-night"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 1, "severity_id": 1,
+        "time": "2026-11-01T02:25:10Z",
+        "message": "sshd: Accepted password for deploy from 203.0.113.42 port 52990 ssh2",
+        "actor": {"user": "deploy"},
+        "src_endpoint": {"ip": "203.0.113.42", "geo": {"country_code": "CN", "country_name": "Chine", "lat": 31.23, "lon": 121.47}},
+        "resource": {"type": "ec2-instance", "name": "bastion-prod-01", "uid": "i-0b3f6c2a9d41e7085"},
+        "metadata": {"service": "aws", "product": "CloudWatch Logs (sshd)", "original_event_id": "sshd-accepted-203.0.113.42-0225"}
+      }
+    },
+    {
+      "source": "aws-staging",
+      "event": {
+        "class_uid": 2002, "category_uid": 2, "activity_id": 1, "severity_id": 3,
+        "time": "2026-10-31T23:12:44Z",
+        "message": "Inspector finding: CVE-2023-5678 - openssl on i-04d2a6e8b1c3f9057",
+        "resource": {"type": "ec2-instance", "name": "staging-worker-02", "uid": "i-04d2a6e8b1c3f9057"},
+        "finding": {"title": "CVE-2023-5678 - openssl", "cvss_score": 5.3, "cve_uids": ["CVE-2023-5678"], "package": {"name": "openssl", "version": "3.0.11-1~deb12u1", "fixed_in_version": "3.0.13-1~deb12u1"}},
+        "metadata": {"service": "aws", "product": "Inspector", "original_event_id": "inspector-staging-31c0"}
+      }
+    },
+    {
+      "source": "github",
+      "event": {
+        "class_uid": 2002, "category_uid": 2, "activity_id": 1, "severity_id": 3,
+        "time": "2026-11-01T02:15:09Z",
+        "message": "Dependabot alert #42 opened: Express.js Open Redirect in malformed URLs",
+        "resource": {"type": "repository", "name": "acme-corp/back-office", "uid": "R_kgDOL0a3sw", "visibility": "private"},
+        "finding": {"title": "Express.js Open Redirect in malformed URLs", "cvss_score": 6.1, "cve_uids": ["CVE-2024-29041"], "package": {"name": "express", "version": "4.18.2", "fixed_in_version": "4.19.2"}, "file_path": "package.json"},
+        "metadata": {"service": "github", "product": "Dependabot", "original_event_id": "dependabot-acme-corp/back-office-42"}
+      }
+    },
+    {
+      "source": "grafana",
+      "event": {
+        "class_uid": 0, "category_uid": 0, "activity_id": 99, "severity_id": 2,
+        "time": "2026-11-01T04:20:00Z",
+        "message": "[Alerting] CPU > 85 % sur api-prod-2 pendant 10 min",
+        "metadata": {"service": "webhook", "product": "Grafana", "original_event_id": "grafana-cpu-api-prod-2-1730434800"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "repeat": {"count": 4, "every_seconds": 20},
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 2, "severity_id": 2,
+        "time": "2026-11-01T06:31:00Z",
+        "message": "ConsoleLogin Failure: Failed authentication",
+        "actor": {"user": "s.bernard"},
+        "src_endpoint": {"ip": "192.0.2.10"},
+        "resource": {"type": "cloud-account", "name": "412958307716"},
+        "metadata": {"service": "aws", "product": "CloudTrail", "original_event_id": "consolelogin-192.0.2.10"}
+      }
+    }
+  ]
+}

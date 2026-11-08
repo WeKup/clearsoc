@@ -55,7 +55,7 @@ select = [
 known-first-party = [
   "clearsoc_shared", "clearsoc_db", "clearsoc_queue", "clearsoc_connectors",
   "clearsoc_api", "clearsoc_agents", "scripts", "infra_types", "db_factories", "queue_support", "connectors_support", "api_support",
-  "agents_support",
+  "agents_support", "templates_support",
 ]
 
 [tool.ruff.lint.per-file-ignores]

@@ -21,6 +21,12 @@ class Organization(CreatedAtMixin, Base):
     name: Mapped[str] = mapped_column(Text)
     # Compteur des numéros d'incident : incrémenté sous verrou de ligne (voir repositories).
     next_incident_number: Mapped[int] = mapped_column(server_default=str(FIRST_INCIDENT_NUMBER))
+    # Sel des empreintes de credentials (`incident_entities`, kind `credential`), tiré au hasard
+    # à la création : la même clé dans deux organisations donne deux empreintes sans rapport.
+    entity_salt: Mapped[str] = mapped_column(
+        Text,
+        server_default=text("replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')"),
+    )
 
 
 class User(CreatedAtMixin, Base):

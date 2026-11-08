@@ -1,0 +1,38 @@
+{
+  "name": "mass-download",
+  "description": "Le compte deploy-bot liste les buckets, puis lit 214 objets du bucket acme-prod-uploads en trois minutes depuis une adresse externe.",
+  "anchor": "2026-11-01T07:00:00Z",
+  "sources": {
+    "aws-prod": {"service": "aws", "name": "prod-eu-west-3", "account": "412958307716", "region": "eu-west-3"}
+  },
+  "events": [
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 2004, "category_uid": 2, "activity_id": 1, "severity_id": 4,
+        "time": "2026-11-01T03:47:52Z",
+        "message": "GuardDuty UnauthorizedAccess:IAMUser/MaliciousIPCaller.Custom: ListBuckets by deploy-bot",
+        "actor": {"user": "deploy-bot", "credential_uid": "AKIAIOSFODNN7EXAMPLE"},
+        "src_endpoint": {"ip": "198.51.100.23", "geo": {"country_code": "NL", "country_name": "Pays-Bas", "lat": 52.37, "lon": 4.9}},
+        "finding": {"title": "Appel ListBuckets depuis une adresse de la liste de menaces (UnauthorizedAccess:IAMUser/MaliciousIPCaller.Custom)"},
+        "metadata": {"service": "aws", "product": "GuardDuty", "original_event_id": "guardduty-1d7f30"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 2004, "category_uid": 2, "activity_id": 1, "severity_id": 4,
+        "time": "2026-11-01T03:49:10Z",
+        "message": "GuardDuty Exfiltration:S3/AnomalousBehavior on acme-prod-uploads by deploy-bot",
+        "actor": {"user": "deploy-bot", "credential_uid": "AKIAIOSFODNN7EXAMPLE"},
+        "src_endpoint": {"ip": "198.51.100.23", "geo": {"country_code": "NL", "country_name": "Pays-Bas", "lat": 52.37, "lon": 4.9}},
+        "resource": {"type": "s3-bucket", "name": "acme-prod-uploads", "uid": "arn:aws:s3:::acme-prod-uploads"},
+        "finding": {"title": "Lecture anormale d'objets S3 par deploy-bot (Exfiltration:S3/AnomalousBehavior)", "types": ["exfiltration"]},
+        "count": 214,
+        "start_time": "2026-11-01T03:49:10Z",
+        "end_time": "2026-11-01T03:52:04Z",
+        "metadata": {"service": "aws", "product": "GuardDuty", "original_event_id": "guardduty-4ac8e1"}
+      }
+    }
+  ]
+}

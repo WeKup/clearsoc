@@ -21,7 +21,7 @@ import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from enum import IntEnum, StrEnum
-from typing import Annotated, Any, get_args
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     AfterValidator,
@@ -108,6 +108,8 @@ class FindingType(StrEnum):
     RECON = "recon"
     DDOS = "ddos"
     API_ABUSE = "api-abuse"
+    # Lecture massive de données (copie d'un bucket…) : choisit le texte, pas la sévérité (2.7).
+    EXFILTRATION = "exfiltration"
 
 
 class OcsfValidationError(ValueError):
@@ -287,6 +289,10 @@ class _OcsfModel(BaseModel):
 class Actor(_OcsfModel):
     user: ShortText | None = None
     ip: IpAddress | None = None
+    # Credential utilisée par l'acteur (OCSF `actor.user.credential_uid`, par exemple l'ID d'une
+    # clé d'accès). Le connecteur la masque s'il s'agit d'un secret ; les templates masquent
+    # de toute façon ce qui ressemble à un secret.
+    credential_uid: ShortText | None = None
 
 
 class GeoLocation(_OcsfModel):
@@ -305,6 +311,16 @@ class Resource(_OcsfModel):
     type: ShortText | None = None
     name: ShortText | None = None
     uid: ShortText | None = None
+    # Visibilité déclarée par la source (dépôt public ou privé…). Absente = inconnue.
+    visibility: Literal["public", "private", "internal"] | None = None
+
+
+class Package(_OcsfModel):
+    """Composant vulnérable (OCSF `vulnerabilities[].affected_packages[]`)."""
+
+    name: ShortText
+    version: ShortText | None = None
+    fixed_in_version: ShortText | None = None
 
 
 class Finding(_OcsfModel):
@@ -319,6 +335,15 @@ class Finding(_OcsfModel):
         list[Annotated[str, StringConstraints(pattern=r"^CVE-\d{4}-\d{4,7}$")]],
         Field(max_length=MAX_LIST_ITEMS),
     ] = Field(default_factory=list)
+    # Vulnérabilité : le composant touché et la version qui corrige.
+    package: Package | None = None
+    # Où le finding a été constaté : fichier (manifeste, fichier qui contient un secret) et commit.
+    file_path: ShortText | None = None
+    commit_uid: ShortText | None = None
+    # Secret exposé : son identifiant (masqué par le connecteur) et sa validité si la source la
+    # vérifie. Absente = inconnue : un template n'affirme jamais qu'un secret est actif sans elle.
+    credential_uid: ShortText | None = None
+    validity: Literal["active", "inactive"] | None = None
 
 
 class Metadata(_OcsfModel):
@@ -334,6 +359,11 @@ class OcsfEvent(_OcsfModel):
     severity_id: Annotated[StrictInt, Field(ge=0, le=6)]
     status_id: Annotated[StrictInt, Field(ge=0, le=99)] | None = None
     time: UtcDatetime
+    # Événement agrégé par la source (OCSF `count`, `start_time`, `end_time`) : un finding qui
+    # résume 214 lectures entre deux instants. Absents = un événement unique, à `time`.
+    count: Annotated[StrictInt, Field(ge=1, le=1_000_000_000)] | None = None
+    start_time: UtcDatetime | None = None
+    end_time: UtcDatetime | None = None
     message: Message
     metadata: Metadata
     actor: Actor | None = None

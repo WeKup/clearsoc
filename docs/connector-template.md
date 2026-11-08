@@ -75,6 +75,7 @@ Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit
 | Règle | Sévérité | Condition OCSF |
 |---|---|---|
 | R-SECRET-EXPOSED | critique | `category_uid = 2` et `finding.types` contient `secret-exposed` (`FindingType.SECRET_EXPOSED`) |
+| R-BRUTEFORCE-SUCCESS | critique | `class_uid = 3002`, `status_id = 1` (connexion réussie), IP source : plus de 10 échecs de la même IP dans l'organisation sur les 5 minutes qui précèdent |
 | R-VULN-CRITICAL | warning | `class_uid = 2002` et `finding.cvss_score ≥ 9` |
 | R-VULN-HIGH | warning | `class_uid = 2002` et `7 ≤ finding.cvss_score < 9` |
 | R-SOURCE-HIGH | critique | `severity_id ≥ 4`, hors `class_uid = 2002` |
@@ -83,7 +84,26 @@ Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit
 
 Un événement qui ne correspond à aucune règle devient une alerte `info`. Une vulnérabilité sans `cvss_score` reste `info` : ne pas inventer de score.
 
+**Ce qui relie deux alertes en un incident** (Analyst, `correlation.py`) : la même IP source, la même ressource (`resource.uid`, sinon `resource.name`) ou la même credential (`finding.credential_uid` d'un secret exposé, `actor.credential_uid` d'un appel), sur 15 minutes. Pour que la clé exposée et son usage se rejoignent, le connecteur doit donner **le même identifiant des deux côtés** (l'ID de la clé d'accès, jamais son secret). L'identifiant n'est stocké qu'en empreinte salée par organisation.
+
 **Ce qui place une attaque sur la carte** (Analyst, D-16) : une alerte critique ou warning, avec une IP source publique, dont le type se lit dans l'OCSF. Échec d'authentification (`class_uid = 3002`, `status_id = 2`) ou R-BRUTEFORCE → brute force ; `finding.types` contenant `recon` → scan, `ddos` → DDoS, `api-abuse` → abus d'API. L'origine vient de `src_endpoint.geo` si le connecteur la connaît, sinon de la géolocalisation locale (3.3). La cible est la région de la source (`sources.region`, table `clearsoc_shared/regions.py`).
+
+**Ce que lisent les templates de texte** (`apps/agents/clearsoc_agents/llm/templates/`, 2.7). Un template n'écrit jamais un fait absent des données : un champ non rempli, c'est une phrase en moins. Tous ces champs sont facultatifs, mais chacun rend le texte plus précis :
+
+| Champ OCSF | Ce qu'il permet d'écrire | Exemple de source |
+|---|---|---|
+| `finding.title` | Le constat de la source, cité, et le titre de l'incident. **En français** quand le connecteur connaît le type de finding (types GuardDuty, secret scanning) ; tel quel pour un avis de sécurité (titre GHSA). | « Clé d'accès AWS exposée dans un commit public » |
+| `finding.credential_uid` | Le secret exposé, toujours affiché masqué (`AKIA••••MPLE`). Le connecteur le masque lui-même s'il s'agit du secret entier ; les templates masquent de toute façon. Son préfixe donne le type de secret et les gestes de révocation (`clearsoc_shared/credentials.py`). | ID de la clé d'accès |
+| `finding.validity` | `active` ou `inactive`, si la source vérifie le secret. Sans lui, aucun texte ne dit qu'un secret est valide. | `validity` du secret scanning |
+| `finding.file_path`, `finding.commit_uid` | Où le secret ou la dépendance a été trouvé : « dans le fichier config/.env (commit a3f9c1e) ». | emplacement de l'alerte, manifeste Dependabot |
+| `resource.visibility` | `public`, `private`, `internal` : la raison « le dépôt est public ». | visibilité du dépôt |
+| `finding.package` (`name`, `version`, `fixed_in_version`) | « sharp 0.32.5 → corrigé en 0.32.6 » et l'étape de mise à jour. Sans `fixed_in_version`, le playbook propose une mitigation. | dépendance de l'alerte Dependabot, paquet Inspector |
+| `actor.credential_uid` | La clé utilisée par l'acteur (masquée) : « avec la clé AKIA••••MPLE ». | `accessKeyId` d'un finding |
+| `count`, `start_time`, `end_time` | Le volume et la durée d'une activité agrégée : « 214 lectures en 3 minutes ». | compteur et fenêtre d'un finding GuardDuty |
+| `src_endpoint.geo.country_name` | Le pays de l'adresse : « 198.51.100.23 (Pays-Bas) ». | géolocalisation (3.3) |
+| `finding.types` contient `exfiltration` | Choisit le texte « lecture massive » pour un finding jugé grave (R-SOURCE-HIGH). Ne change pas la sévérité. | `Exfiltration:S3/*` |
+
+Le catalogue CISA KEV n'est pas un champ : les templates le consultent eux-mêmes (instantané local) à partir de `finding.cve_uids`.
 
 ## 5. Types d'événements : 5 au minimum
 

@@ -44,6 +44,7 @@ from clearsoc_agents.rules import (
     Signals,
     classify,
     is_auth_failure,
+    is_auth_success,
     source_ip,
 )
 from clearsoc_agents.text import bounded
@@ -146,6 +147,7 @@ class AuthFailureCounter:
         window_seconds: int = BRUTEFORCE_WINDOW_SECONDS,
         max_entries: int = 10_000,
     ) -> None:
+        self._redis = redis
         self._script = redis.register_script(_COUNT_SCRIPT)
         self.window_seconds = window_seconds
         self.max_entries = max_entries
@@ -164,6 +166,14 @@ class AuthFailureCounter:
             args=[_epoch_ms(at), event_key, window_ms, 2 * window_ms, self.max_entries],
         )
         return int(count)
+
+    async def count(self, organization_id: uuid.UUID, ip: str, at: datetime) -> int:
+        """Échecs de l'IP dans `[at - fenêtre, at]`, sans rien enregistrer (lecture seule)."""
+        at_ms = _epoch_ms(at)
+        window_ms = self.window_seconds * 1000
+        return int(
+            await self._redis.zcount(self.key(organization_id, ip), at_ms - window_ms, at_ms)
+        )
 
 
 # --- Suppression --------------------------------------------------------------
@@ -226,6 +236,9 @@ class TriageAgent(BaseAgent):
                     org, ip, _event_key(stored, message.raw_event_id), event.time
                 )
             )
+        elif is_auth_success(event) and ip is not None:
+            # Connexion réussie : les échecs de la même IP qui la précèdent (R-BRUTEFORCE-SUCCESS).
+            signals = Signals(auth_failures_in_window=await self.counter.count(org, ip, event.time))
 
         # 3. Classification.
         classification = classify(event, signals)
@@ -280,7 +293,7 @@ class TriageAgent(BaseAgent):
             "event_type": stored.event_type,
             "severity": classification.severity.value,
             "source_ip": ip,
-            "title": _title(event, aggregated),
+            "title": alert_title(event, aggregated),
             "description": bounded(event.message, DESCRIPTION_MAX, multiline=True),
             "rule_ids": list(classification.rule_ids),
             "occurred_at": event.time,
@@ -338,7 +351,8 @@ def _event_key(stored: _Stored, raw_event_id: uuid.UUID) -> str:
     return f"raw:{raw_event_id}"
 
 
-def _title(event: OcsfEvent, aggregated: bool) -> str:
+def alert_title(event: OcsfEvent, aggregated: bool) -> str:
+    """Titre de l'alerte : celui du finding, sinon le message, sinon un titre fixe."""
     if aggregated:
         return BRUTEFORCE_TITLE
     finding_title = event.finding.title if event.finding is not None else None

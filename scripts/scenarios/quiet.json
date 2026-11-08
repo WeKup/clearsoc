@@ -1,0 +1,57 @@
+{
+  "name": "quiet",
+  "description": "Nuit calme : uniquement des informations, aucun incident. L'interface doit afficher « Nuit calme ».",
+  "anchor": "2026-11-01T07:00:00Z",
+  "sources": {
+    "github": {"service": "github", "name": "acme-corp", "account": "acme-corp"},
+    "aws-prod": {"service": "aws", "name": "prod-eu-west-3", "account": "412958307716", "region": "eu-west-3"},
+    "grafana": {"service": "webhook", "name": "grafana-alerts", "account": "webhook"}
+  },
+  "events": [
+    {
+      "source": "github",
+      "event": {
+        "class_uid": 2002, "category_uid": 2, "activity_id": 1, "severity_id": 2,
+        "time": "2026-10-31T23:40:18Z",
+        "message": "Dependabot alert #43 opened: micromatch vulnerable to Regular Expression Denial of Service",
+        "resource": {"type": "repository", "name": "acme-corp/web-app", "uid": "R_kgDOJx7b2A", "visibility": "private"},
+        "finding": {"title": "micromatch vulnerable to Regular Expression Denial of Service", "cvss_score": 5.3, "cve_uids": ["CVE-2024-4067"], "package": {"name": "micromatch", "version": "4.0.5", "fixed_in_version": "4.0.8"}, "file_path": "package.json"},
+        "metadata": {"service": "github", "product": "Dependabot", "original_event_id": "dependabot-acme-corp/web-app-43"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "repeat": {"count": 3, "every_seconds": 15},
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 2, "severity_id": 2,
+        "time": "2026-11-01T01:12:00Z",
+        "message": "ConsoleLogin Failure: Failed authentication",
+        "actor": {"user": "j.martin"},
+        "src_endpoint": {"ip": "192.0.2.44"},
+        "resource": {"type": "cloud-account", "name": "412958307716"},
+        "metadata": {"service": "aws", "product": "CloudTrail", "original_event_id": "consolelogin-192.0.2.44"}
+      }
+    },
+    {
+      "source": "aws-prod",
+      "event": {
+        "class_uid": 3002, "category_uid": 3, "activity_id": 1, "status_id": 1, "severity_id": 1,
+        "time": "2026-11-01T01:13:02Z",
+        "message": "ConsoleLogin Success",
+        "actor": {"user": "j.martin"},
+        "src_endpoint": {"ip": "192.0.2.44"},
+        "resource": {"type": "cloud-account", "name": "412958307716"},
+        "metadata": {"service": "aws", "product": "CloudTrail", "original_event_id": "consolelogin-success-192.0.2.44"}
+      }
+    },
+    {
+      "source": "grafana",
+      "event": {
+        "class_uid": 0, "category_uid": 0, "activity_id": 99, "severity_id": 2,
+        "time": "2026-11-01T04:20:00Z",
+        "message": "Disque à 78 % sur db-prod-1",
+        "metadata": {"service": "webhook", "product": "Grafana", "original_event_id": "grafana-disk-db-prod-1-1730434800"}
+      }
+    }
+  ]
+}

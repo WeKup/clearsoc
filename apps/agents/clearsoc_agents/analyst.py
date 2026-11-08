@@ -13,10 +13,13 @@ Pour chaque alerte, UNE transaction de l'organisation (`tenant_session`) :
 3. **Corrélation** (`correlation.py`) : même organisation, même chaîne (réelle ou démo),
    même IP ou même ressource, 15 minutes, jamais un incident résolu (D-28).
 4. **Rattachement** à l'incident trouvé : compte, première et dernière vue, sévérité la plus
-   haute, raisons, chronologie, entités. Ou **création** : numéro par organisation sans
-   course (D-5), incident, lien, chronologie (déclencheur), entités et entrée `created` du
-   journal. Une alerte `info` n'ouvre jamais d'incident : elle ne fait que rejoindre un
-   incident corrélé (décision du 2026-11-07).
+   haute, chronologie, entités. Ou **création** : numéro par organisation sans course (D-5),
+   incident, lien, chronologie (déclencheur), entités et entrée `created` du journal. Une
+   alerte `info` n'ouvre jamais d'incident : elle ne fait que rejoindre un incident corrélé
+   (décision du 2026-11-07).
+   Dans les deux cas, le **texte** (résumé, raisons, playbook) est produit par le provider
+   `template` à partir de toutes les alertes de l'incident (2.7) : l'incident est complet dès
+   sa création, et son texte suit chaque nouvelle alerte.
 5. **Attaque** sur la carte si l'alerte s'y prête (`attacks.py`, D-16).
 
 Tout est écrit dans cette transaction, ou rien. La notification temps réel part après la
@@ -49,7 +52,8 @@ from clearsoc_agents.attacks import (
 )
 from clearsoc_agents.base import BaseAgent, RetryPolicy
 from clearsoc_agents.correlation import Entity, entities_of, find_correlated_incident
-from clearsoc_agents.incident_text import reasoning_for, summary_for
+from clearsoc_agents.llm.context import MAX_CONTEXT_ALERTS, AlertFacts, build_context
+from clearsoc_agents.llm.template import TemplateProvider
 from clearsoc_db.models import (
     Alert,
     Attack,
@@ -58,6 +62,7 @@ from clearsoc_db.models import (
     IncidentAlert,
     IncidentEntity,
     IncidentTimelineEvent,
+    Organization,
     RawEvent,
     Source,
 )
@@ -70,7 +75,7 @@ from clearsoc_queue.streams import (
     Delivery,
     PermanentFailure,
 )
-from clearsoc_shared.enums import ActivityAction, ActorType, IncidentOrigin, Severity
+from clearsoc_shared.enums import ActivityAction, ActorType, IncidentOrigin, Severity, TextSource
 from clearsoc_shared.ocsf import OcsfEvent, parse_ocsf
 from clearsoc_shared.regions import region_location
 
@@ -110,12 +115,14 @@ class AnalystAgent(BaseAgent):
         redis: aioredis.Redis,
         *,
         geolocate: Geolocator = no_geolocation,
+        text: TemplateProvider | None = None,
         retry: RetryPolicy | None = None,
     ) -> None:
         super().__init__(retry=retry)
         self.sessions = sessions
         self.redis = redis
         self.geolocate = geolocate
+        self.text = text or TemplateProvider()
 
     async def process(self, delivery: Delivery) -> None:
         message = delivery.message
@@ -147,17 +154,19 @@ class AnalystAgent(BaseAgent):
                 return Analysis(linked)  # déjà traitée : rien à refaire, rien à notifier
             event, origin = await _load_event(session, org, alert.raw_event_id)
             source = await _load_source(session, org, alert.source_id)
-            entities = entities_of(event, _ip(alert))
+            entities = entities_of(event, _ip(alert), await _entity_salt(session, org))
             incident_id = await find_correlated_incident(
                 session, org, entities, alert.occurred_at, is_demo=source.is_demo
             )
             if incident_id is not None:
-                await _attach(session, org, incident_id, alert, source, entities)
+                await _attach(session, org, incident_id, alert, source, entities, self.text)
                 created = False
             elif alert.severity == Severity.INFO.value:
                 return Analysis(None)  # une info n'ouvre pas d'incident
             else:
-                incident_id = await _create(session, org, alert, source, entities, origin)
+                incident_id = await _create(
+                    session, org, alert, event, source, entities, origin, self.text
+                )
                 created = True
             if event is not None:
                 await self._record_attack(session, org, incident_id, alert, source, event)
@@ -228,6 +237,13 @@ async def _lock_organization(session: AsyncSession, org: uuid.UUID) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
+async def _entity_salt(session: AsyncSession, org: uuid.UUID) -> str:
+    """Le sel des empreintes de credentials de l'organisation (0007)."""
+    return (
+        await session.execute(select(Organization.entity_salt).where(Organization.id == org))
+    ).scalar_one()
+
+
 async def _load_event(
     session: AsyncSession, org: uuid.UUID, raw_event_id: uuid.UUID | None
 ) -> tuple[OcsfEvent | None, str]:
@@ -257,24 +273,58 @@ async def _load_source(session: AsyncSession, org: uuid.UUID, source_id: uuid.UU
     return _SourceView(row.name, row.service, row.region, row.is_demo)
 
 
+def _alert_facts(alert: Alert, event: OcsfEvent | None, source_name: str) -> AlertFacts:
+    return AlertFacts(
+        title=alert.title,
+        severity=Severity(alert.severity),
+        rule_ids=tuple(alert.rule_ids),
+        occurred_at=alert.occurred_at,
+        last_occurred_at=alert.last_occurred_at,
+        event_count=alert.event_count,
+        source_ip=_ip(alert),
+        source_name=source_name,
+        event=event,
+    )
+
+
+def _apply_text(incident: Incident, rendered_text: Any) -> None:
+    # Titre rédigé par le template ; le titre brut de la source reste dans l'alerte et dans la
+    # chronologie (`incident_timeline.title`).
+    incident.title = rendered_text.title
+    incident.summary_json = rendered_text.summary_json()
+    incident.reasoning = list(rendered_text.reasoning)
+    incident.playbook_json = rendered_text.playbook_json()
+    incident.text_source = TextSource.TEMPLATE.value
+
+
 async def _create(
     session: AsyncSession,
     org: uuid.UUID,
     alert: Alert,
+    event: OcsfEvent | None,
     source: _SourceView,
     entities: list[Entity],
     origin: str,
+    text: TemplateProvider,
 ) -> uuid.UUID:
     number = await allocate_incident_number(session)  # verrou de ligne, jamais max() + 1
+    context = build_context(
+        f"inc-{number}",
+        [_alert_facts(alert, event, source.name)],
+        origin=IncidentOrigin(origin),
+        is_demo=source.is_demo,
+    )
+    rendered = text.render(context).text
     incident = Incident(
         id=uuid.uuid4(),
         organization_id=org,
         number=number,
-        title=alert.title,
+        title=rendered.title,
         severity=alert.severity,
-        summary_json=summary_for(alert.title, alert.severity, entities),
-        reasoning=reasoning_for(alert.rule_ids),
-        playbook_json=[],
+        summary_json=rendered.summary_json(),
+        reasoning=list(rendered.reasoning),
+        playbook_json=rendered.playbook_json(),
+        text_source=TextSource.TEMPLATE.value,
         origin=origin,
         is_demo=source.is_demo,
         alert_count=1,
@@ -299,33 +349,77 @@ async def _attach(
     alert: Alert,
     source: _SourceView,
     entities: list[Entity],
+    text: TemplateProvider,
 ) -> None:
     incident = (
         await session.execute(
             select(Incident).where(Incident.organization_id == org, Incident.id == incident_id)
         )
     ).scalar_one()
-    known_rules = (
-        await session.execute(
-            select(func.unnest(Alert.rule_ids))
-            .join(
-                IncidentAlert,
-                (IncidentAlert.alert_id == Alert.id)
-                & (IncidentAlert.organization_id == Alert.organization_id),
-            )
-            .where(IncidentAlert.organization_id == org, IncidentAlert.incident_id == incident_id)
-        )
-    ).scalars()
     incident.alert_count += 1
     incident.first_seen = min(incident.first_seen, alert.occurred_at)
     incident.last_seen = max(incident.last_seen, alert.last_occurred_at)
     if _RANK[alert.severity] > _RANK[incident.severity]:
         incident.severity = alert.severity
-    # Raisons : celles des règles qui ont déclenché sur les alertes de l'incident, rien d'autre.
-    incident.reasoning = reasoning_for([*known_rules, *alert.rule_ids])
     await _link(session, org, incident_id, alert.id)
     await _insert_timeline(session, org, incident_id, alert, source, is_trigger=False)
     await _insert_entities(session, org, incident_id, entities)
+    # Le texte suit l'incident : raisons tirées des règles de TOUTES ses alertes, rien d'autre.
+    alerts, trigger_index = await _incident_alerts(session, org, incident)
+    context = build_context(
+        # Pas `incident.public_id` : colonne calculée par la base, expirée par le flush et
+        # rechargée paresseusement (interdit en async). Même formule que la colonne.
+        f"inc-{incident.number}",
+        alerts,
+        trigger_index=trigger_index,
+        origin=IncidentOrigin(incident.origin),
+        is_demo=incident.is_demo,
+        alert_count=incident.alert_count,
+    )
+    _apply_text(incident, text.render(context).text)
+
+
+async def _incident_alerts(
+    session: AsyncSession, org: uuid.UUID, incident: Incident
+) -> tuple[list[AlertFacts], int]:
+    """Le déclencheur et les alertes les plus récentes de l'incident, avec leur événement OCSF
+    (None s'il a été purgé). Renvoie aussi la position du déclencheur dans la liste."""
+    trigger_id = (incident.idempotency_key or "").removeprefix("alert:")
+    statement = (
+        select(Alert, RawEvent.normalized, Source.name)
+        .join(
+            IncidentAlert,
+            (IncidentAlert.alert_id == Alert.id)
+            & (IncidentAlert.organization_id == Alert.organization_id),
+        )
+        .join(Source, (Source.id == Alert.source_id) & (Source.organization_id == org))
+        .outerjoin(
+            RawEvent,
+            (RawEvent.id == Alert.raw_event_id) & (RawEvent.organization_id == org),
+        )
+        .where(IncidentAlert.organization_id == org, IncidentAlert.incident_id == incident.id)
+    )
+    trigger_rows = (
+        (await session.execute(statement.where(Alert.id == uuid.UUID(trigger_id)))).all()
+        if trigger_id
+        else []
+    )
+    recent = (
+        await session.execute(
+            statement.order_by(Alert.occurred_at.desc(), Alert.id.desc()).limit(MAX_CONTEXT_ALERTS)
+        )
+    ).all()
+    rows = list(trigger_rows) + [
+        r for r in recent if not trigger_rows or r[0].id != trigger_rows[0][0].id
+    ]
+    facts = [
+        _alert_facts(row[0], parse_ocsf(row[1]) if row[1] is not None else None, row[2])
+        for row in rows
+    ]
+    if not trigger_rows:  # incident sans déclencheur connu : le plus ancien en tient lieu
+        oldest = min(range(len(facts)), key=lambda i: facts[i].occurred_at)
+        return facts, oldest
+    return facts, 0
 
 
 async def _link(
