@@ -111,7 +111,7 @@ NO_CONTRACT: dict[tuple[str, str], str] = {
     ("POST", "/auth/logout"): "204, cookies effacés",
     ("POST", "/auth/password"): "204, cookies d'une session neuve",
     ("POST", "/ingest/webhook/{source_id}"): "appelé par un serveur, pas par le front",
-    ("GET", "/stream"): "flux SSE, contrat des messages testé en partie C",
+    ("GET", "/stream"): "flux SSE : chaque message est validé par test_stream_messages_*",
 }
 
 
@@ -244,3 +244,46 @@ async def test_incident_detail_is_the_flat_shape_with_status(world: World) -> No
     assert detail["ip"] == world.a.attacker_ip
     assert [s["id"] for s in detail["playbook"]] == ["revoke-key", "check-cloudtrail", "rotate"]
     assert sum(1 for e in detail["timeline"] if e.get("trigger")) == 1
+
+
+async def test_stream_messages_match_the_front_types(
+    world: World, make_app: Any, redis: Any
+) -> None:
+    from sse_support import SseStream, access_token
+
+    from clearsoc_api.security.settings import StreamSettings
+    from clearsoc_queue.pubsub import Notification, notify
+
+    app = make_app(stream=StreamSettings(heartbeat_seconds=0.05))
+    token = access_token(world.a.client)
+    stream = SseStream(app, access_token=token)
+    resumed = SseStream(app, access_token=token, headers={"Last-Event-ID": "99999999999999-0"})
+    try:
+        assert await stream.open() == 200
+        await stream.next()
+        await notify(
+            redis,
+            world.a.org_id,
+            Notification(type="incident.created", entity_id=world.a.incident_ids["inc-1000"]),
+        )
+        await notify(
+            redis,
+            world.a.org_id,
+            Notification(type="source.updated", entity_id=world.a.sources[0]),
+        )
+        events = await stream.events(2)
+        assert [e.event for e in events] == ["incident.created", "source.updated"]
+        for event in events:
+            assert_matches("ApiStreamEvent", event.payload)
+            assert event.payload["type"] == event.event
+
+        assert await resumed.open() == 200
+        await resumed.next()
+        [reset] = await resumed.events(1)
+        assert_matches("ApiStreamControl", reset.payload)
+    finally:
+        await stream.close()
+        await resumed.close()
+    # Et la fin de session, envoyée juste avant la fermeture.
+    assert_matches("ApiStreamControl", {"type": "session.ended"})
+    assert list(_validator("ApiStreamEvent").iter_errors({"type": "incident.created"}))

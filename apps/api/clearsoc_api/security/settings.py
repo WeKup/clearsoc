@@ -54,6 +54,37 @@ class ApiLimits:
     max_body_bytes: int = 64 * 1024
 
 
+@dataclass(frozen=True)
+class StreamSettings:
+    """Flux temps réel `GET /stream` (partie C).
+
+    - `heartbeat_seconds` : un commentaire `: ping` quand rien ne se passe (les proxys
+      coupent une connexion muette) ; c'est aussi le délai maximal pour constater
+      l'expiration du jeton, sa révocation ou le retrait du membre ;
+    - `max_connections_per_user` : onglets ouverts en même temps par utilisateur ;
+    - `max_replay` : événements rejoués au plus après une reconnexion (`Last-Event-ID`),
+      au-delà un `reset` ; `retention` : taille du journal Redis de chaque organisation ;
+    - `retry_ms` : délai de reconnexion conseillé au navigateur.
+    """
+
+    heartbeat_seconds: float = 15.0
+    max_connections_per_user: int = 5
+    max_replay: int = 100
+    retention: int = 1000
+    retry_ms: int = 5000
+
+    def __post_init__(self) -> None:
+        if not 0 < self.heartbeat_seconds <= 60:
+            raise ValueError("heartbeat_seconds : entre 0 et 60 s")
+        if self.max_connections_per_user < 1 or self.max_replay < 0 or self.retention < 1:
+            raise ValueError("bornes du flux invalides")
+
+    @property
+    def lease_seconds(self) -> float:
+        # Place d'une connexion : renouvelée à chaque tour, perdue si l'instance disparaît.
+        return 3 * self.heartbeat_seconds + 5
+
+
 # Nombre maximal de proxys de confiance devant l'API (Next en 3.5, un répartiteur ensuite).
 MAX_PROXY_HOPS = 5
 

@@ -36,6 +36,7 @@ from ..deps import (
 from ..errors import ApiError, conflict, invalid_request, not_found
 from ..schemas import Name, StrictModel, iso
 from ..services import journal
+from ..services.realtime import mutation
 
 router = APIRouter(dependencies=[Depends(user_rate_limit), Depends(query_whitelist())])
 
@@ -136,7 +137,7 @@ async def create_source(
     if not isinstance(body, WebhookSourceBody) or not available:
         raise ApiError(422, "connector_unavailable")
     deps = api_deps(request)
-    async with tenant_session(deps.sessions, principal.organization_id) as session:
+    async with mutation(deps, principal.organization_id) as session:
         try:
             created = await insert_webhook_source(
                 session,
@@ -171,7 +172,7 @@ async def reconnect(
     source_id: Annotated[str, Path(alias="id")], request: Request, principal: CsrfPrincipal
 ) -> Any:
     wanted = parse_source_id(source_id)
-    async with tenant_session(api_deps(request).sessions, principal.organization_id) as session:
+    async with mutation(api_deps(request), principal.organization_id) as session:
         current = (
             await session.execute(
                 select(Source.status)
@@ -209,7 +210,7 @@ async def rotate_secret(
 ) -> Any:
     wanted = parse_source_id(source_id)
     deps = api_deps(request)
-    async with tenant_session(deps.sessions, principal.organization_id) as session:
+    async with mutation(deps, principal.organization_id) as session:
         secret = await replace_webhook_secret(session, deps.cipher, wanted)
         if secret is None:
             raise not_found()

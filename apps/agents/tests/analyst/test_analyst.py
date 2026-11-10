@@ -1,6 +1,5 @@
 """Analyst : création, rattachement, fenêtre de corrélation, alertes info, notifications."""
 
-import asyncio
 import uuid
 from datetime import timedelta
 from typing import Any
@@ -39,7 +38,7 @@ from clearsoc_db.models import (
     IncidentTimelineEvent,
 )
 from clearsoc_db.tenancy import tenant_session
-from clearsoc_queue.pubsub import subscribe
+from clearsoc_queue.pubsub import read
 from clearsoc_queue.streams import (
     STREAM_ALERTS_CLASSIFIED,
     Delivery,
@@ -400,25 +399,11 @@ async def test_notifications_are_sent_to_the_organization_channel(
     a = await make_alert(triage, agent_sessions, redis, source, detection(at=T0))
     b = await make_alert(triage, agent_sessions, redis, source, detection(at=T0 + minute))
 
-    received: list[Any] = []
-    ready = asyncio.Event()
-
-    async def listen() -> None:
-        stream = subscribe(redis, source.organization_id)
-        listener = stream.__aiter__()
-        ready.set()
-        async for note in listener:
-            received.append(note)
-            if len(received) == 2:
-                return
-
-    task = asyncio.create_task(listen())
-    await ready.wait()
-    await asyncio.sleep(0.2)  # abonnement effectif
     await analyst.process(_d(a))
     await analyst.process(_d(b, 2))
     await analyst.process(_d(b, 3))  # déjà traitée : aucune notification
-    await asyncio.wait_for(task, timeout=5)
+    # Journal de notifications de l'organisation (lu par le flux SSE de l'API, 2.8 C).
+    received = [n for _, n in (await read(redis, source.organization_id, "0-0", count=10)).items]
 
     [incident] = await incidents_of(agent_sessions, source.organization_id)
     assert [(n.type, n.entity_id) for n in received] == [

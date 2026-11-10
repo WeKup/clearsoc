@@ -52,6 +52,8 @@ class Principal:
     user_id: uuid.UUID
     organization_id: uuid.UUID
     session_id: uuid.UUID
+    # Expiration du jeton d'accès (epoch, horloge de l'application) : le flux SSE s'y arrête.
+    expires_at: float
 
 
 def api_deps(request: Request) -> "ApiDeps":
@@ -79,22 +81,24 @@ async def current_principal(request: Request) -> Principal:
         raise unauthorized() from None
     if await is_revoked(deps.redis, claims.session_id):
         raise unauthorized()
-    async with tenant_session(
-        deps.sessions, claims.organization_id, user_id=claims.user_id
-    ) as session:
+    if not await is_member(deps, claims.user_id, claims.organization_id):
+        raise unauthorized()
+    return Principal(claims.user_id, claims.organization_id, claims.session_id, claims.expires_at)
+
+
+async def is_member(deps: "ApiDeps", user_id: uuid.UUID, organization_id: uuid.UUID) -> bool:
+    async with tenant_session(deps.sessions, organization_id, user_id=user_id) as session:
         # Les deux conditions : la RLS laisse aussi voir ses propres appartenances dans
         # d'AUTRES organisations (politique memberships_self, 0009).
         member = (
             await session.execute(
                 select(Membership.user_id).where(
-                    Membership.user_id == claims.user_id,
-                    Membership.organization_id == claims.organization_id,
+                    Membership.user_id == user_id,
+                    Membership.organization_id == organization_id,
                 )
             )
         ).first()
-    if member is None:
-        raise unauthorized()
-    return Principal(claims.user_id, claims.organization_id, claims.session_id)
+    return member is not None
 
 
 async def csrf_protected(

@@ -83,9 +83,15 @@ def make_app(
     clock: MutableClock,
 ) -> AppFactory:
     def factory(
-        *, auth: AuthSettings | None = None, limits: ApiLimits | None = None, **overrides: object
+        *,
+        auth: AuthSettings | None = None,
+        limits: ApiLimits | None = None,
+        stream: object | None = None,
+        **overrides: object,
     ) -> FastAPI:
         settings = dataclasses.replace(webhook_settings, **overrides)  # type: ignore[arg-type]
+        # Réglages du flux SSE : seulement quand un test les fixe (sinon ceux de production).
+        extra: dict[str, object] = {"stream": stream} if stream is not None else {}
         deps = ApiDeps(
             sessions=api_sessions,
             redis=redis,
@@ -95,6 +101,7 @@ def make_app(
             # Débit par utilisateur large par défaut : seuls les tests de débit le resserrent.
             limits=limits or ApiLimits(user_reads=WIDE, user_writes=WIDE),
             clock=clock,
+            **extra,  # type: ignore[arg-type]
         )
         return create_app(deps)
 

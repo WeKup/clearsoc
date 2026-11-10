@@ -308,7 +308,7 @@ export interface ApiNight {
 
 export interface ApiMetrics {
   activeIncidents: { value: number; deltaVsYesterday: number };
-  /** Délai moyen entre la création et le premier `acknowledged` (journal), sur 7 jours. */
+  /** Délai moyen entre la création et la première décision (acquitter, escalader, résoudre). */
   avgResponseMinutes: { value: number | null; deltaPctVsWeek: number | null };
   sources: { connected: number; total: number };
   lastCritical: { at: ApiDateTime | null };
@@ -328,3 +328,26 @@ export type ApiSourceList = ApiList<ApiSource>;
 export type ApiMemberList = ApiList<ApiMember>;
 /** `GET /connectors` */
 export type ApiConnectorList = ApiList<ApiConnector>;
+
+// --- Temps réel (`GET /stream`, Server-Sent Events) ----------------------------------------
+
+export type ApiStreamEventType = "incident.created" | "incident.updated" | "source.updated";
+
+/**
+ * `data` d'un événement du flux (champ SSE `event` = `type`, `id` = position de reprise).
+ * Message minimal : le front relit la ressource par l'API (`GET /incidents/{id}`, `/sources`).
+ */
+export interface ApiStreamEvent {
+  type: ApiStreamEventType;
+  /** Incident : identifiant public ; source : UUID. */
+  id: ApiIncidentId | ApiUuid;
+}
+
+/**
+ * Message de contrôle, sans `id` SSE. `reset` : reprise impossible (trop d'événements manqués
+ * ou position inconnue), tout recharger. `session.ended` : le serveur ferme le flux (jeton
+ * expiré ou révoqué) ; rafraîchir la session avant de se reconnecter.
+ */
+export interface ApiStreamControl {
+  type: "reset" | "session.ended";
+}

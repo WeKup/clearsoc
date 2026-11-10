@@ -1,7 +1,9 @@
 """Incidents : feed paginé, détail, décisions (statut, playbook), journal, actions préparées.
 
 L'organisation vient toujours du jeton (`principal.organization_id`). Toute mutation passe
-par `CsrfPrincipal` et écrit sa ligne de journal dans sa propre transaction.
+par `CsrfPrincipal` et `realtime.mutation` : sa ligne de journal est écrite dans sa propre
+transaction, et sa notification temps réel ne part qu'après la validation. La consultation
+d'un incident est journalisée au mieux (`views.record_view`).
 """
 
 from typing import Annotated, Any, Literal, get_args
@@ -14,6 +16,7 @@ from clearsoc_shared.enums import IncidentStatus, Severity
 
 from ..deps import CsrfPrincipal, CurrentPrincipal, api_deps, query_whitelist, user_rate_limit
 from ..schemas import StrictModel
+from ..services import views
 from ..services.actions import ACTION_IDS, PrepareActionRequest, prepare_action
 from ..services.incidents import (
     IncidentFilters,
@@ -24,6 +27,7 @@ from ..services.incidents import (
     playbook_progress,
     set_playbook_progress,
 )
+from ..services.realtime import mutation
 
 router = APIRouter(prefix="/incidents", dependencies=[Depends(user_rate_limit)])
 
@@ -78,14 +82,18 @@ async def incidents_feed(
 async def incident(
     incident_id: Annotated[str, Path(alias="id")], request: Request, principal: CurrentPrincipal
 ) -> Any:
-    async with tenant_session(api_deps(request).sessions, principal.organization_id) as session:
-        return await incident_detail(session, principal.organization_id, incident_id)
+    deps = api_deps(request)
+    async with tenant_session(deps.sessions, principal.organization_id) as session:
+        found, detail = await incident_detail(session, principal.organization_id, incident_id)
+    # Après la lecture, dans sa propre transaction, au mieux : un échec n'empêche pas l'affichage.
+    await views.record_view(deps, principal.organization_id, principal.user_id, found)
+    return detail
 
 
 async def _transition(
     request: Request, principal: CsrfPrincipal, incident_id: str, target: IncidentStatus
 ) -> dict[str, str]:
-    async with tenant_session(api_deps(request).sessions, principal.organization_id) as session:
+    async with mutation(api_deps(request), principal.organization_id) as session:
         return await change_status(
             session, principal.organization_id, principal.user_id, incident_id, target
         )
@@ -127,7 +135,7 @@ async def put_playbook(
     request: Request,
     principal: CsrfPrincipal,
 ) -> Any:
-    async with tenant_session(api_deps(request).sessions, principal.organization_id) as session:
+    async with mutation(api_deps(request), principal.organization_id) as session:
         return await set_playbook_progress(
             session, principal.organization_id, principal.user_id, incident_id, body.done
         )
@@ -160,7 +168,7 @@ async def prepare(
     request: Request,
     principal: CsrfPrincipal,
 ) -> Any:
-    async with tenant_session(api_deps(request).sessions, principal.organization_id) as session:
+    async with mutation(api_deps(request), principal.organization_id) as session:
         return await prepare_action(
             session, principal.organization_id, principal.user_id, incident_id, body
         )

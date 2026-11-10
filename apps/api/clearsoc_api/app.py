@@ -35,7 +35,7 @@ from .routers.webhook import WebhookReceiver, WebhookSettings
 from .security import passwords
 from .security.csrf import HEADER as CSRF_HEADER
 from .security.middleware import BodySizeLimit, OriginCheck, SecurityHeaders, UnexpectedErrors
-from .security.settings import ApiLimits, AuthSettings
+from .security.settings import ApiLimits, AuthSettings, StreamSettings
 from .security.tokens import derive_key
 from .services.cursor import CursorCodec
 
@@ -50,6 +50,7 @@ class ApiDeps:
     auth: AuthSettings
     webhook: WebhookSettings = field(default_factory=WebhookSettings)
     limits: ApiLimits = field(default_factory=ApiLimits)
+    stream: StreamSettings = field(default_factory=StreamSettings)
     # Secondes depuis l'epoch (UTC). Fixée par les tests pour la fenêtre de ±5 minutes.
     clock: Callable[[], float] = time.time
 

@@ -275,7 +275,8 @@ def _playbook(raw: Sequence[Any]) -> list[dict[str, str]]:
 
 async def incident_detail(
     session: AsyncSession, organization_id: uuid.UUID, raw_id: str
-) -> dict[str, Any]:
+) -> tuple[uuid.UUID, dict[str, Any]]:
+    """Le détail de l'incident, et son UUID interne (pour le journal de consultation)."""
     number = parse_public_id(raw_id)
     if number is None:
         raise not_found()
@@ -319,7 +320,7 @@ async def incident_detail(
         if event.is_trigger:
             item["trigger"] = True
         events.append(item)
-    return {
+    return row.id, {
         **present_feed(row),
         "status": row.status,
         "summary": _summary(row.summary_json),

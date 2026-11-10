@@ -12,6 +12,7 @@ from clearsoc_shared.enums import OrganizationAction
 from ..deps import CsrfPrincipal, CurrentPrincipal, api_deps, query_whitelist, user_rate_limit
 from ..schemas import StrictModel
 from ..services import journal
+from ..services.realtime import mutation
 
 router = APIRouter(dependencies=[Depends(user_rate_limit), Depends(query_whitelist())])
 
@@ -78,7 +79,7 @@ async def put_preferences(
         "slack_enabled": body.slack,
         "critical_only": body.criticalOnly,
     }
-    async with tenant_session(api_deps(request).sessions, principal.organization_id) as session:
+    async with mutation(api_deps(request), principal.organization_id) as session:
         await session.execute(
             pg_insert(NotificationPreferences)
             .values(organization_id=principal.organization_id, user_id=principal.user_id, **values)

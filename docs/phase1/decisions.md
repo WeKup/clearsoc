@@ -762,3 +762,130 @@ Les noms de chemin suivent la spec, et chaque route a un cas IDOR et un contrat.
 - **Une métrique du journal** (temps de réponse) mêle l'heure de la base, qui date le journal, et celle de l'application, qui fixe les fenêtres. En production, les deux sont la même horloge. Les tests de la partie C devront préparer des lignes de journal datées.
 - **Pas de rôle** : tout membre peut faire tourner un secret ou relancer une source (pas de distinction owner/member en Phase 1).
 - **Actions de réponse** : seuls les trois identifiants sont reconnus, et les plages de documentation sont acceptées pour l'IP. À l'exécution (Phase 3), il faudra refuser ces plages hors démo et valider la cible côté fournisseur.
+
+## Étape 2.8 — Partie C : journal, métriques, temps réel (2026-11-10)
+
+### Réponses de Maxime avant la partie C
+
+- **Journal `viewed`** : oui, au plus une ligne par utilisateur, par incident et par heure, aux conditions suivantes :
+  - écriture au mieux, son échec journalisé techniquement sans contenu sensible ;
+  - exclue des métriques ;
+  - testée (même heure, autre utilisateur, une heure plus tard).
+- **Notes demandées, sans changement de comportement** : voir « Conditions pour la suite » en fin de section.
+
+### Tests écrits avant le code
+
+Fichiers : `test_journal_transactions.py`, `test_dashboard_metrics.py` (avec `journal_support.py`), `security/test_stream.py` (avec `sse_support.py`), le contrat des messages SSE, le test xfail RFC 5737, et `packages/queue/tests/test_pubsub.py` réécrit.
+
+Lancés avant toute implémentation (sortie gardée) :
+- **API** : 7 échecs, 24 erreurs (`StreamSettings` absent), 41 succès, 4 xfail ;
+- **queue** : erreur de collecte (`read`, `bounds` et `DEFAULT_RETENTION` absents).
+
+Les 41 succès comprennent les **36 tests de transaction** : la partie B écrivait déjà le journal dans la transaction de la mutation. Pour prouver qu'ils détectent un vrai défaut, j'ai fait une **mutation volontaire** : un `commit()` entre le changement de statut et sa ligne de journal. Résultat : 9 échecs (6 tests de rollback où le statut restait validé, 3 témoins). La mutation a ensuite été retirée.
+
+### Journal dans la même transaction
+
+- Pour **chaque** route qui modifie quelque chose (9 routes, liste confrontée aux routes réelles), trois pannes :
+  - `journal_fails` : l'écriture du journal échoue ;
+  - `business_fails` : la base refuse l'écriture métier, via un trigger posé le temps du test sur la table visée ;
+  - `fails_after_journal` : la ligne de journal est écrite, puis la requête échoue.
+- Résultat attendu à chaque fois : 500 `internal`, et la photographie complète de l'organisation reste identique (statuts, playbook, sources et leur secret, préférences, les deux journaux).
+- Seules exceptions, listées dans le test : les routes d'authentification (journal `auth_events`) et l'ingestion.
+- `POST /incidents/{id}/actions` n'a pas d'écriture métier (le journal est son effet) : seuls deux cas s'y appliquent.
+
+### Consultation d'un incident (`viewed`)
+
+- **Où** : seul `GET /incidents/{id}` compte comme une consultation. Le feed, le journal et le playbook n'en sont pas.
+- **Fréquence** : au plus une ligne par (utilisateur, incident), sur une **heure glissante** mesurée avec l'horloge de l'application.
+  - La dernière consultation journalisée est notée dans Redis (`journal:viewed:{org}:{user}:{incident}`).
+  - Un script Lua compare et réserve en une seule opération : deux onglets ouverts ensemble ne font qu'une ligne.
+- **Au mieux** : l'écriture se fait dans sa propre transaction, **après** la lecture.
+  - Si Redis ou la base échoue, la réponse reste un 200 complet.
+  - L'échec est journalisé en `WARNING` par son seul type d'exception (« Consultation non journalisée (viewed, RuntimeError) »), sans message, sans incident et sans utilisateur (testé avec un message d'exception qui ressemble à un secret).
+  - Si le journal échoue après la réservation, celle-ci est rendue : la consultation suivante est journalisée (testé).
+- **Tests** :
+  - 4 consultations dans la même heure donnent 1 ligne ;
+  - un collègue de la même organisation obtient sa propre ligne ;
+  - un autre incident a sa propre ligne ;
+  - à 60 min pile après la première consultation, une nouvelle ligne est écrite ;
+  - un identifiant de B donne un 404 sans aucune ligne chez B.
+- Une consultation ne publie aucune notification et ne compte dans aucune métrique.
+
+### Métriques du tableau de bord (depuis le journal, en une requête SQL)
+
+- **Lecture du journal** : seules 4 actions sont lues : `created`, `acknowledged`, `escalated` et `resolved`. `viewed`, `action_prepared` et les lignes des agents (texte généré…) ne peuvent donc jamais compter.
+- **Agrégat** : une sous-requête calcule, pour chaque incident, sa création, sa première résolution et sa première **décision d'un utilisateur**. Le reste n'est que des agrégats filtrés.
+- **Incident actif à l'instant t** : ligne `created` à t ou avant, et aucune ligne `resolved` à t ou avant. L'écart compare maintenant et il y a 24 h.
+- **Temps de réponse** : de `created` à la première décision d'un utilisateur, pour les incidents créés dans les 7 derniers jours, comparés aux 7 jours précédents (écart en %).
+  - **Écart avec la partie B** : la partie B ne retenait que `acknowledged`. Or un incident résolu ou escaladé directement a bien reçu une réponse. Le commentaire de `ApiMetrics` dans `types.ts` est mis à jour (sans changement de forme).
+- **Sources et dernier critique** : sources connectées sur total, et date du dernier incident critique, lue dans la table des incidents (heure de détection).
+- **Test à deux organisations** (`test_dashboard_metrics.py`) :
+  - les lignes de journal sont **datées** : le superuser de test désactive les triggers le temps d'une transaction (`session_replication_role = replica`) et écrit la ligne avec la **vraie** fonction de chaîne (`activity_row_hash`). `verify_activity_journal` ne trouve aucune rupture (testé) ;
+  - les deux organisations ont des chiffres différents (A : 7 actifs, −1, 60 min, +200 % ; B : 10 actifs, +1, 5 min, +150 %). Une seule ligne de l'autre organisation fausserait le résultat ;
+  - une rafale de `viewed` datés ne change aucun chiffre, et une action préparée n'est pas une réponse.
+
+### Temps réel : `GET /stream` (SSE)
+
+**Transport : un Redis Stream plafonné par organisation, à la place du canal pub/sub du plan.**
+- Le flux doit reprendre là où le navigateur s'est arrêté (`Last-Event-ID`). Un message pub/sub publié pendant une reconnexion est perdu.
+- La clé reste `notifications:{org}`, construite depuis un UUID validé, donc l'isolation reste structurelle.
+- `notify()` garde sa signature pour l'Analyst et renvoie maintenant l'identifiant de l'événement. Le journal garde les 1 000 derniers événements (tronquage exact) et expire après 7 jours sans événement.
+- `subscribe()` (pub/sub) est retiré. Le test de l'Analyst lit désormais ce journal.
+
+**Isolation, deux barrières indépendantes** :
+1. Le journal lu est celui de l'organisation du **jeton vérifié**. Aucun paramètre n'est accepté : la liste blanche est vide, donc `?organization_id=` donne 422. Un en-tête `X-Organization-Id` est ignoré, et un `Last-Event-ID` ne choisit qu'une position.
+2. Chaque événement est **relu sous RLS** pour obtenir l'identifiant public de la ressource.
+   - Un événement qui vise une ressource de B, même publié par erreur dans le journal de A, est introuvable, et rien n'est envoyé (testé).
+   - Une source désactivée n'est pas annoncée.
+
+**Messages minimaux** :
+- `id` = position dans le journal, `event` = type, et `data` = `{"type","id"}` avec l'identifiant **public** (`inc-NNNN`, ou UUID de source). Ni titre, ni sévérité, ni UUID interne d'incident. Le front relit la ressource par l'API.
+- Types transmis : `incident.created`, `incident.updated`, `source.updated`. `alert.created` et tout type inconnu ne sont pas transmis. Une entrée illisible est sautée, mais fait avancer la position : pas de relecture en boucle.
+- Messages de contrôle, sans `id` : `reset` (reprise impossible, tout recharger) et `session.ended` (envoyé avant que le serveur ne ferme).
+- Types dans `types.ts` : `ApiStreamEvent` et `ApiStreamControl`. Le schéma est régénéré, et le test de contrat valide les vrais messages.
+
+**Reprise bornée** (`Last-Event-ID`, au format `ms-seq` de Redis) :
+- Rejeu exact si la position est couverte et qu'au plus `max_replay` événements manquent (100).
+- Sinon `reset`, puis le direct :
+  - trop d'événements manqués ;
+  - position effacée par le plafond (détectée avec `entries-added` > `length` de `XINFO STREAM`) ;
+  - journal vide ou expiré ;
+  - position **future** (forgée) : sans cela, elle gèlerait le flux.
+- Un identifiant mal formé est ignoré (7 formes testées).
+- Un `Last-Event-ID` venu du flux de B ne rejoue que des événements de A.
+- Piège : `max-deleted-entry-id` ne bouge pas quand `MAXLEN` coupe le flux (seul `XDEL` le met à jour). D'où `entries-added`.
+
+**Durée de vie** :
+- `retry: 5000`, puis un commentaire `: ping` toutes les 15 s quand rien ne se passe. Un proxy ne coupe donc pas une connexion muette.
+- À chaque tour (au plus 15 s), le flux vérifie trois choses : l'**expiration** du jeton d'accès, sa **révocation** (logout, réutilisation d'un refresh) et l'**appartenance** à l'organisation. Si l'une échoue : `session.ended`, puis fermeture (les trois cas sont testés).
+- **5 connexions au plus par utilisateur** : places dans un ensemble trié Redis, avec un bail renouvelé à chaque tour.
+  - Le bail vaut 3 × heartbeat + 5 s : une instance qui disparaît rend ses places.
+  - Au-delà, 429 `too_many_streams` en JSON, sans flux.
+  - La place est rendue à la déconnexion, et cette libération est protégée de l'annulation (testé : onglet fermé, nouvelle connexion acceptée).
+- Débit de lecture par utilisateur appliqué à l'ouverture. Sans cookie ou avec un jeton invalide ou expiré : 401.
+
+**Les mutations de l'API publient après la validation** (`services/realtime.mutation`) :
+- `journal.record` inscrit la notification de l'action (`NOTIFIES`), et elle part seulement quand la transaction est validée. Une mutation annulée ne prévient personne (testé).
+- Statut, playbook et action préparée publient `incident.updated`. Création et relance d'une source publient `source.updated`.
+- Ne publient rien : `viewed`, la rotation d'un secret et les préférences personnelles.
+- Publication au mieux : Redis indisponible ne fait pas échouer une mutation validée (testé).
+
+**Sans `sse-starlette`** (le plan le citait) : un `StreamingResponse` suffit, sans dépendance ajoutée. Les tests passent par un client ASGI direct (`sse_support.py`), parce que `httpx.ASGITransport` attend la fin du corps.
+
+### Conditions pour la suite (notées à la demande de Maxime, sans changement de comportement)
+
+- **`ACTION_BLOCK_IP` et les plages RFC 5737** : acceptées aujourd'hui, parce que le simulateur s'en sert. **Quand l'exécution réelle sera implémentée (Phase 3), ces plages devront être refusées hors source de démonstration.**
+  - Rappel exécutable : `test_documentation_ranges_are_refused_outside_the_demo`, marqué `xfail(strict=True)` avec cette raison.
+  - Le jour où le refus existe, le test passe, et `strict` fait échouer la suite tant que le marqueur n'est pas retiré.
+- **CVE tirée du titre**, faute de colonne dédiée : **les connecteurs 3.1 et 3.2 devront fournir la CVE explicitement dans l'événement normalisé**, dans le champ OCSF dédié (`vulnerabilities[].cve.uid`). L'API la lira là, et non plus dans le titre.
+- **Redemander le statut actuel donne 409 `invalid_transition`** : le front (3.5) doit traiter ce cas comme **« déjà fait »** et relire l'incident, pas comme une erreur affichée. C'est le cas typique d'un collègue qui a acquitté juste avant, ce qu'annonce aussi un `incident.updated` sur le flux.
+
+### Limites restantes après la partie C
+
+- **Attaques** : aucune notification `attack.created`. L'Analyst ne publie que les incidents (agents inchangés). Le front devra relire `/attacks` sur `incident.created`, ou il faudra ajouter la publication à l'Analyst.
+- **Délai de coupure** : une révocation ou un retrait de membre coupe le flux en au plus un heartbeat (15 s), pas instantanément. Les autres routes refusent la requête suivante tout de suite.
+- **Coût** : chaque flux ouvert garde une connexion Redis (`XREAD BLOCK`) et fait une requête d'appartenance par heartbeat. C'est borné par les 5 connexions par utilisateur.
+- **Onglet fermé pendant une requête SQL du flux** : le pool SQLAlchemy journalise la connexion terminée (niveau ERROR). C'est sans effet, mais bruyant.
+- **Horloges** : le journal est daté par la base, et les fenêtres des métriques et de `viewed` par l'application. En production, c'est la même machine.
+- **`viewed` après un vidage de Redis** : au plus une ligne de plus dans l'heure.
+- **Reprise prudente** : une position antérieure au premier événement conservé donne `reset`, même si rien ne manquait vraiment (cas limite).

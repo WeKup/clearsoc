@@ -646,7 +646,7 @@
         },
         "avgResponseMinutes": {
           "additionalProperties": false,
-          "description": "Délai moyen entre la création et le premier `acknowledged` (journal), sur 7 jours.",
+          "description": "Délai moyen entre la création et la première décision (acquitter, escalader, résoudre).",
           "properties": {
             "deltaPctVsWeek": {
               "type": [
@@ -1037,6 +1037,56 @@
         "offline",
         "syncing",
         "error"
+      ],
+      "type": "string"
+    },
+    "ApiStreamControl": {
+      "additionalProperties": false,
+      "description": "Message de contrôle, sans `id` SSE. `reset` : reprise impossible (trop d'événements manqués ou position inconnue), tout recharger. `session.ended` : le serveur ferme le flux (jeton expiré ou révoqué) ; rafraîchir la session avant de se reconnecter.",
+      "properties": {
+        "type": {
+          "enum": [
+            "reset",
+            "session.ended"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "ApiStreamEvent": {
+      "additionalProperties": false,
+      "description": "`data` d'un événement du flux (champ SSE `event` = `type`, `id` = position de reprise). Message minimal : le front relit la ressource par l'API (`GET /incidents/{id}`, `/sources`).",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiIncidentId"
+            },
+            {
+              "$ref": "#/definitions/ApiUuid"
+            }
+          ],
+          "description": "Incident : identifiant public ; source : UUID."
+        },
+        "type": {
+          "$ref": "#/definitions/ApiStreamEventType"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "ApiStreamEventType": {
+      "enum": [
+        "incident.created",
+        "incident.updated",
+        "source.updated"
       ],
       "type": "string"
     },

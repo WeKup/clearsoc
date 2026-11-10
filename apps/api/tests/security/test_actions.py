@@ -289,3 +289,23 @@ def test_registry_is_a_closed_whitelist() -> None:
         "ACTION_CLOSE_PUBLIC_ACCESS",
         "ACTION_DISABLE_ACCESS_KEY",
     ]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Condition de la Phase 3 (decisions.md, 2.8 C) : ACTION_BLOCK_IP accepte aujourd'hui "
+        "les plages de documentation (RFC 5737, RFC 3849) parce que le simulateur s'en sert. "
+        "Quand l'exécution réelle arrivera, elles devront être refusées hors source de "
+        "démonstration. strict : le jour où c'est fait, ce test passe et l'échec oblige à "
+        "retirer ce marqueur."
+    ),
+)
+@pytest.mark.parametrize("ip", ["192.0.2.10", "198.51.100.7", "203.0.113.42", "2001:db8::1"])
+def test_documentation_ranges_are_refused_outside_the_demo(ip: str) -> None:
+    from pydantic import ValidationError
+
+    from clearsoc_api.services.actions import BlockIpParams
+
+    with pytest.raises(ValidationError):
+        BlockIpParams.model_validate({"ip": ip})

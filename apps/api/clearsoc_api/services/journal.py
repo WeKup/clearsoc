@@ -5,6 +5,9 @@ même transaction, donc l'une n'existe jamais sans l'autre. Une action sur un in
 dans `incident_activity` (chaîné, 0002), une action sur l'organisation dans
 `organization_activity` (0010) ; le choix découle du type d'action, pas de l'appelant.
 
+Une action visible par l'équipe inscrit aussi sa notification temps réel (`NOTIFIES`) dans la
+transaction ouverte par `realtime.mutation` : elle ne part qu'après la validation.
+
 Les métadonnées passent par une liste blanche de clés et de types simples, et une valeur
 qui ressemble à un secret (préfixe `whsec_`, motif de clé connu) est refusée : le journal
 ne peut pas devenir un endroit où un secret traîne.
@@ -18,8 +21,11 @@ from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clearsoc_db.models import IncidentActivity, OrganizationActivity
+from clearsoc_queue.pubsub import Notification, NotificationType
 from clearsoc_shared.enums import ActivityAction, ActorType, OrganizationAction
 from clearsoc_shared.redact import find_secrets
+
+from . import realtime
 
 # Clés admises dans `metadata`, et la longueur maximale de leur valeur texte.
 METADATA_KEYS: dict[str, int] = {
@@ -35,6 +41,20 @@ METADATA_KEYS: dict[str, int] = {
     "criticalOnly": 0,
 }
 SECRET_PREFIXES = ("whsec_",)
+
+# Actions qui changent ce que voit l'équipe → notification après validation. Les autres
+# (`viewed`, rotation d'un secret, préférences personnelles) ne publient rien.
+NOTIFIES: dict[ActivityAction | OrganizationAction, NotificationType] = {
+    ActivityAction.ACKNOWLEDGED: "incident.updated",
+    ActivityAction.ESCALATED: "incident.updated",
+    ActivityAction.RESOLVED: "incident.updated",
+    ActivityAction.REOPENED: "incident.updated",
+    ActivityAction.PLAYBOOK_STEP_CHECKED: "incident.updated",
+    ActivityAction.PLAYBOOK_STEP_UNCHECKED: "incident.updated",
+    ActivityAction.ACTION_PREPARED: "incident.updated",
+    OrganizationAction.SOURCE_CREATED: "source.updated",
+    OrganizationAction.SOURCE_RECONNECT_REQUESTED: "source.updated",
+}
 
 
 class JournalError(ValueError):
@@ -80,6 +100,7 @@ async def record(
     metadata: dict[str, Any] | None = None,
 ) -> None:
     clean = _clean(metadata or {})
+    entity: uuid.UUID | None
     common = {
         "organization_id": organization_id,
         "actor_type": actor.type.value,
@@ -91,6 +112,7 @@ async def record(
         if incident_id is None or subject_id is not None:
             raise JournalError("une action d'incident vise un incident, et lui seul")
         await _insert(session, IncidentActivity, {**common, "incident_id": incident_id})
+        entity = incident_id
     else:
         if incident_id is not None:
             raise JournalError("une action d'organisation ne vise pas un incident")
@@ -99,3 +121,9 @@ async def record(
             OrganizationActivity,
             {**common, "id": uuid.uuid4(), "subject_id": subject_id},
         )
+        entity = subject_id
+    kind = NOTIFIES.get(action)
+    if kind is not None:
+        if entity is None:
+            raise JournalError("une action notifiée vise une ressource")
+        realtime.register(session, Notification(type=kind, entity_id=entity))
