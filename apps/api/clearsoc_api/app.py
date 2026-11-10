@@ -30,12 +30,14 @@ from clearsoc_shared.crypto import CredentialCipher
 
 from .deps import AuthServices
 from .errors import install_error_handlers
-from .routers import auth, me, webhook
+from .routers import auth, dashboard, incidents, me, overview, sources, webhook
 from .routers.webhook import WebhookReceiver, WebhookSettings
 from .security import passwords
 from .security.csrf import HEADER as CSRF_HEADER
 from .security.middleware import BodySizeLimit, OriginCheck, SecurityHeaders, UnexpectedErrors
 from .security.settings import ApiLimits, AuthSettings
+from .security.tokens import derive_key
+from .services.cursor import CursorCodec
 
 API_PREFIX = "/api/v1"
 
@@ -64,9 +66,18 @@ def create_app(deps: ApiDeps, *, lifespan: Callable[[FastAPI], object] | None = 
     app.state.deps = deps
     app.state.auth = AuthServices.build(deps)
     app.state.webhook_receiver = WebhookReceiver(deps)
+    app.state.cursors = CursorCodec(derive_key(deps.auth.jwt_secret, "pagination-cursor"))
     passwords.warm_up()
     install_error_handlers(app)
-    for router in (auth.router, me.router, webhook.router):
+    for router in (
+        auth.router,
+        me.router,
+        dashboard.router,
+        incidents.router,
+        sources.router,
+        overview.router,
+        webhook.router,
+    ):
         app.include_router(router, prefix=API_PREFIX)
 
     webhook_prefix = (f"{API_PREFIX}/ingest/webhook/",)

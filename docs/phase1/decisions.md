@@ -608,3 +608,157 @@ Deux propriétés tombent de la table : **un agent ne peut pas changer le statut
 - **Changement de mot de passe** : avec une session volée, on peut verrouiller la connexion du titulaire par 5 échecs. C'est borné à 15 min, et c'est le prix du comptage par e-mail.
 - **`auth_events` sans chaînage** : append-only pour l'API, mais pas chaîné comme `incident_activity` (phase 2 si besoin de preuve).
 - ~~**Accepter une invitation**~~ : **les invitations sortent de la Phase 1** (décision de Maxime, partie B). La page équipe est en lecture seule.
+
+## Étape 2.8 — Partie B : endpoints (2026-11-09)
+
+### Réponses de Maxime avant la partie B
+
+- **Actions de réponse** : `POST /incidents/{id}/actions`, avec le cadre complet mais **sans exécution**. Trois actions en liste blanche, chacune avec son schéma strict. La réponse est `prepared`, avec un aperçu.
+- **Rotation du secret** : `POST /sources/{id}/rotate-secret`.
+- **Types du front** : on ajoute seulement `apps/web/src/lib/types.ts` (des types, aucun composant).
+- **Invitations** : hors périmètre de la Phase 1. `GET /team` est en lecture seule et **`POST /team/invitations` n'est pas implémenté** (écart à la spec, voulu).
+- **Inscription** : **pas de vérification d'e-mail en Phase 1** (limite connue). N'importe qui peut créer un compte avec une adresse qui n'est pas la sienne. Cela ne donne accès à rien d'existant : l'inscription crée toujours une organisation neuve, et elle ne révèle pas si l'adresse est déjà prise (202 identique). La **limite de débit par IP** des routes `/auth/*` s'applique (30 par minute, `auth_ip_limit`), comme le verrouillage.
+
+### Tests écrits avant le code
+
+Fichiers : `contract/test_contract.py`, `security/test_inputs.py`, `security/test_actions.py`, `security/test_proxy.py`, `test_incidents.py`, `test_sources.py`, `test_overview.py`, plus les ajouts à `test_idor.py`, `test_roles.py`, `test_isolation.py`, `test_organization_activity.py` et `test_architecture.py`.
+
+Lancés avant toute implémentation, ces fichiers donnaient **200 échecs, 1 erreur de collecte et 256 succès**. L'erreur venait de `test_inputs.py`, qui importait `ApiLimits`, pas encore écrit. Les 256 succès sont les tests existants de ces fichiers, y compris les témoins du schéma. Après implémentation, la suite complète passe.
+
+### Endpoints : exactement la liste du plan, plus les deux ajouts demandés
+
+Les noms de chemin suivent la spec, et chaque route a un cas IDOR et un contrat. `test_idor.py` et `test_contract.py` confrontent leurs listes à la **liste réelle des routes**, dans les deux sens. Le tableau complet (endpoint → contrat → IDOR) est dans le rapport de fin de partie B.
+
+- **Retiré** : `POST /team/invitations` (voir ci-dessus).
+- **Ajoutés** : `POST /incidents/{id}/actions` et `POST /sources/{id}/rotate-secret`, plus `POST /auth/password` (partie A).
+- **`GET /stream`** existe et exige l'authentification (401 sans cookie), mais répond 503 tant que la partie C n'est pas faite.
+
+**Piège FastAPI 0.162** : `app.routes` ne liste plus les routes des routeurs inclus, qui y apparaissent comme des `_IncludedRouter`. Les deux tests les parcourent donc avec `fastapi.routing.iter_route_contexts`, et échouent si le parcours ne trouve aucune route. En partie A, `test_every_route_has_an_isolation_case` était rouge pour cette raison aussi, pas seulement parce que les routes manquaient.
+
+### Contrat (D-8)
+
+- La référence est `apps/web/src/lib/types.ts` (types `Api*`, aucun import, aucun composant). Le JSON Schema `apps/api/tests/contract/api-schema.json` en est généré par `npx --yes ts-json-schema-generator@2.4.0 …` (commande exacte en tête de `test_contract.py`), **sans dépendance ajoutée au front**.
+- Tous les objets refusent les propriétés en trop. Les dates sont contraintes à `AAAA-MM-JJTHH:MM:SSZ`, les identifiants (`inc-NNNN`, UUID, curseur, `whsec_`) par motif.
+- `api-schema.sha256` contient l'empreinte de `types.ts` (fins de ligne normalisées). Modifier les types sans régénérer le schéma fait échouer un test.
+- Les tests valident chaque réponse 2xx **et** les erreurs (type `ApiError`).
+
+**Choix de forme** (tous dans `types.ts`) :
+
+- **Pagination** : `ApiPage<T>` = `{items, nextCursor, total}`, pour `/incidents` et `/incidents/{id}/activity`. Les listes courtes (`/sources`, `/team`, `/connectors`) renvoient `{items}`.
+- **`detectedAt`** = `incidents.created_at` (moment où ClearSOC l'a détecté).
+- **`ip`** = l'entité `ip` de rôle `source` de l'incident.
+- **`cve`** = la première CVE du titre rédigé. Les templates la placent en tête, et aucune colonne ne la stocke : une colonne dédiée pourra venir avec 3.1.
+- **`source`** = la source déclencheuse. Si elle a été supprimée, on prend la source de l'événement déclencheur de la chronologie, puis `webhook` / « Source supprimée » en dernier recours.
+- **`lastSyncAt`** est `null` tant qu'aucune synchronisation n'a eu lieu (le type du front attend une chaîne : l'adaptateur de `lib/api.ts` décidera, en 3.5).
+- **`/search`** renvoie `{incidents, sources}`. Les « actions » de la palette restent statiques côté front (D-9).
+- **`/attacks`** renvoie `{items, now}`, les 500 plus récentes, sans pagination. `now` est l'heure du serveur, à passer à `AttackMap` (D-9).
+- **`/dashboard`** suit D-6 et D-7 (nombres bruts) : `night {start, end, period, timezone, critical, warning, safeSources, incidents}` et `metrics {activeIncidents {value, deltaVsYesterday}, avgResponseMinutes {value, deltaPctVsWeek}, sources {connected, total}, lastCritical {at}}`.
+
+### Entrées
+
+- **Corps** : Pydantic `strict`, `extra="forbid"`. Aucune conversion implicite (`"true"` ou `1` ne sont pas des booléens). Une clé inconnue donne 422 : impossible de choisir `organizationId` ou `userId` dans un corps (testé sur 3 routes).
+- **Textes saisis** : bordés d'espaces retirés, 1 à 100 caractères, et refus des catégories Unicode de contrôle, de format et de séparateurs de ligne (NUL, ANSI, bidi, zéro-largeur). Un NUL ferait échouer PostgreSQL.
+- **Paramètres de requête** : liste blanche **par route** (`deps.query_whitelist`). Un paramètre inconnu, ou répété alors qu'il est simple, donne 422. Les tris et filtres sont des `Literal` : `sort` ∈ {`-detectedAt`, `detectedAt`}, `severity` et `status` répétables, `limit` de 1 à 100.
+- **Curseur** : JSON de la clé de la dernière ligne, signé par HMAC-SHA256 tronqué à 128 bits. La signature couvre un contexte qui n'est pas dans le curseur : la liste, l'organisation, le tri et les filtres. Un curseur inventé, modifié, tronqué, d'une autre organisation, d'autres filtres ou d'une autre liste donne **400 `invalid_cursor`**. La clé décodée est typée (entier, UUID) et passée en paramètre lié.
+- **Recherche** : 1 à 100 caractères imprimables. `ILIKE … ESCAPE '\'` paramétré, où `\`, `%` et `_` sont échappés : `%` cherche un « % ». Le champ couvre le titre et l'identifiant public des incidents, le nom et le compte des sources. RLS plus filtre explicite. Testé avec 8 jokers et 4 injections SQL.
+- **Taille** : 64 Ko par corps (`ApiLimits.max_body_bytes`), vérifiés avant lecture (Content-Length) et pendant (chunked) : 413. Le webhook garde sa propre borne de 256 Ko.
+- **Débit par utilisateur** : 600 lectures et 120 écritures par minute (`ApiLimits`), dans des seaux séparés. Compté après l'authentification : une requête anonyme reçoit 401, pas 429.
+
+### Erreurs
+
+- Format unique `{"error": "<code>"}` (plus `fields` pour un 422), y compris pour les 404 et 405 du framework.
+- **Ajout** : middleware `UnexpectedErrors`. Sans lui, Starlette renvoie bien notre 500, mais **relance l'exception vers le serveur**, qui journalise sa trace complète, message compris (le message peut contenir du SQL ou des valeurs). Désormais, seul le type est journalisé (testé avec une exception dont le message contient `hashed_password`).
+
+### Statut des incidents
+
+| Depuis | Vers |
+|---|---|
+| `open` | `acknowledged`, `escalated`, `resolved` |
+| `acknowledged` | `escalated`, `resolved` |
+| `escalated` | `resolved` |
+| `resolved` | **aucun** (D-28) |
+
+- Le plan ne fixait pas de table : celle-ci est la plus stricte compatible avec les trois boutons. Toute autre demande, y compris redemander le statut actuel, donne **409 `invalid_transition`** sans rien écrire.
+- La ligne est verrouillée (`FOR UPDATE`) pendant la décision : 5 `resolve` simultanés donnent un 200, quatre 409 et une seule ligne de journal. Il n'existe pas de route de réouverture.
+
+### Playbook
+
+- `PUT {done}` remplace l'ensemble des étapes cochées (D-17 : partagées par l'équipe). Seules les étapes du playbook de l'incident sont acceptées (50 au plus, identifiants `[A-Za-z0-9_-]{1,64}`), sinon 422.
+- Chaque étape réellement cochée ou décochée écrit sa ligne de journal. Renvoyer le même état n'écrit rien.
+
+### Actions de réponse (`POST /incidents/{id}/actions`)
+
+- **Registre fermé** (`services/actions.py`), une union discriminée sur `actionId`, un schéma strict par action :
+  - `ACTION_DISABLE_ACCESS_KEY` : `accessKeyId` validé par `(AKIA|ASIA)[A-Z0-9]{16}`. Une clé **secrète** (40 caractères) est refusée et n'est jamais recopiée dans la réponse ;
+  - `ACTION_BLOCK_IP` : `ip` parsée par `ipaddress`, sous forme canonique ;
+  - `ACTION_CLOSE_PUBLIC_ACCESS` : `resource` validée par `[A-Za-z0-9][A-Za-z0-9._:/+=@-]{0,254}` (nom ou ARN, sans espace ni métacaractère).
+- **IP refusées** : privées (RFC 1918, ULA), CGNAT, boucle locale, lien local (dont 169.254.169.254), non spécifiées, réservées, diffusion, multidiffusion, IPv4 encapsulée dans IPv6, CIDR, zéros de tête, espaces, noms d'hôte (26 cas testés). **Les plages de documentation (RFC 5737 et 3849) sont acceptées** : ce sont celles du simulateur et des tests. Elles ne désignent aucun réseau interne, et rien n'est exécuté.
+- **La cible doit faire partie de l'incident** (entités enregistrées par l'Analyst), sinon 422 `target_not_in_incident`.
+  - Pour une clé, l'API ne connaît que des empreintes salées par organisation (0007) et ne doit pas lire le sel. La fonction `incident_has_credential(incident, identifiant)` (SECURITY DEFINER, propriétaire `clearsoc_actions` NOLOGIN, migration 0010) calcule l'empreinte avec le sel de l'organisation **courante** et renvoie un booléen.
+  - HMAC-SHA256 est écrit en SQL (RFC 2104), car pgcrypto n'est pas installé. Il est vérifié égal à celui de l'Analyst. Vu depuis A, un incident de B donne `false`, et sans organisation fixée aussi.
+- **Journal** : une ligne `action_prepared` dans `incident_activity` (nouvelle valeur de l'enum, 0010), dans la même transaction, avec `{actionId, status: prepared, target}`. La cible y est masquée (`AKIA••••MPLE`). Si l'écriture du journal échoue, la réponse est un 500 et rien n'est écrit.
+- **Réponse** : `{status: "prepared", actionId, incidentId, preview}`, où `preview` décrit l'action en clair et se termine par « Rien n'est exécuté… ».
+- **Aucune exécution** : ni subprocess, ni shell, ni SDK. `test_architecture.py` vérifie que le module est dans le périmètre de l'analyse et qu'il n'importe aucun module capable d'agir hors du processus (os, subprocess, socket, http, httpx, requests, boto3, botocore, github…), avec un témoin positif.
+
+### Sources
+
+- **`POST /sources`** :
+  - `webhook` est créé ;
+  - `aws`, `github` et `gcp` donnent 422 `connector_unavailable` (D-13, puis 3.1 et 3.2) ;
+  - un service inconnu donne 422 `invalid_request`.
+  - Le mapping est validé par `FieldMapping.parse`. La réponse 201 contient la source et `{ingestPath, secret}`, **une seule fois**.
+- **Rotation** : `POST /sources/{id}/rotate-secret`. Seule une source **webhook active** de l'organisation est concernée, sinon 404 identique. L'ancien secret est refusé **dès la validation de la transaction** (le webhook déchiffre le secret à chaque appel, sans cache : testé).
+- **Le secret n'apparaît jamais** :
+  - ni dans les logs (capture DEBUG de tous les loggers, testée) ;
+  - ni dans le journal ;
+  - ni dans `GET /sources`.
+  - Les réponses sont `no-store`.
+- **Reconnexion** : seule une source `error` ou `offline` peut être relancée. Elle passe `syncing` et son erreur est effacée. Une source saine donne 409 `source_not_in_error`.
+- **Connecteurs du paquet** : `insert_webhook_source` et `replace_webhook_secret` prennent la session de l'appelant, pour que l'écriture et sa ligne de journal partagent la même transaction. `create_webhook_source` et `rotate_webhook_secret` restent des enveloppes.
+
+### Comment le webhook lit le secret (contrôle demandé)
+
+- **Lecture** : la route du webhook appelle `clearsoc_db.repositories.sources.find_webhook_source`, c'est-à-dire `SELECT … FROM webhook_find_source(:id)`.
+- **La fonction** : `webhook_find_source(uuid)` (0004) est SECURITY DEFINER et appartient à `clearsoc_ingest`, un rôle NOLOGIN. Ce rôle n'a que `SELECT (id, organization_id, service, enabled, credentials_encrypted)` sur `sources`, par la politique `ingest_lookup`. La fonction ne renvoie que `organization_id` et `credentials_encrypted` d'une source webhook active.
+- **Droits de l'API** : `clearsoc_api` n'a qu'EXECUTE sur cette fonction (0008). Son `SELECT` sur `sources` exclut `credentials_encrypted`.
+- **Déchiffrement** : MultiFernet, à chaque appel, sans cache.
+- **Le test l'établit** (`test_webhook_runs_as_the_api_role_and_reads_secrets_only_through_the_lookup`), sur l'application même du webhook :
+  - `current_user = clearsoc_api` ;
+  - `SELECT credentials_encrypted FROM sources` est refusé ;
+  - la fonction répond ;
+  - un appel signé est accepté.
+- **Rôle des tests du webhook** : tout `test_webhook.py` passe par `make_app`, construit sur `api_sessions` (le rôle `clearsoc_api`). `seed_sessions` (superuser) ne sert qu'à **préparer** : désactiver une source (`enabled`, que l'API ne peut pas modifier) et créer une source GitHub (que l'API ne peut pas créer).
+
+### IP du client : `TRUSTED_PROXY_HOPS`
+
+- **Défaut 0** : `X-Forwarded-For` est ignoré et l'IP est celle du pair TCP.
+- **Avec N** (1 à 5) : on retient la N-ième adresse en partant de la droite. Chaque proxy de confiance ajoute à droite l'adresse de son pair, donc ce que le client écrit à gauche n'est jamais lu.
+- **Repli sur le pair TCP**, jamais sur une valeur du client : en-tête absent, dupliqué, trop long, trop court ou adresse mal formée.
+- **Portée** : s'applique au débit et au verrouillage de l'authentification, au débit par utilisateur, et au webhook.
+- **Démarrage** : une valeur invalide est refusée (`-1`, `abc`, `6`, `1.5`, ` 1`).
+- **Tests** : un `X-Forwarded-For` falsifié à chaque requête ne contourne ni la limite de débit ni le verrouillage par IP. Derrière un proxy, la partie gauche écrite par le client est ignorée.
+- **À faire en 3.6** : `TRUSTED_PROXY_HOPS=1` derrière Next.
+
+### Journal hors incident (`organization_activity`, migration 0010)
+
+- **Événements** : `source_created`, `source_reconnect_requested`, `webhook_secret_rotated`, `notification_preferences_updated`.
+- **Droits de l'API** : `INSERT` sur des colonnes précises, et `created_at` n'en fait pas partie : c'est la base qui date. Elle n'a ni `SELECT`, ni `UPDATE`, ni `DELETE`, et la politique d'INSERT impose son organisation.
+- **Append-only** : un trigger refuse `UPDATE`, `DELETE` et `TRUNCATE` à tout le monde, superuser compris.
+- **Tests** : `packages/db/tests/test_organization_activity.py`, et `test_roles.py` fige les nouveaux droits.
+- **Écriture** : une seule fonction, `services/journal.record`, pour les deux journaux. Le type d'action choisit la table. Les clés de métadonnées sont en liste blanche, et une valeur qui ressemble à un secret est refusée.
+
+### Front
+
+- **Seul fichier ajouté** : `apps/web/src/lib/types.ts`.
+- **Vérifications** :
+  - `tsc --noEmit` passe ;
+  - captures Playwright : 61 identiques, et 1 ignorée (le drawer mobile, en desktop) ;
+  - aucun autre fichier du front n'est modifié.
+- **Ajout côté API** : la dépendance `tzdata`, car Windows n'a pas de base de fuseaux horaires (`zoneinfo`, fenêtre de nuit D-6).
+
+### Limites restantes après la partie B
+
+- **`organization_activity` sans chaînage**, comme `auth_events` : il est append-only, mais une altération par un superuser n'y serait pas détectable.
+- **Une métrique du journal** (temps de réponse) mêle l'heure de la base, qui date le journal, et celle de l'application, qui fixe les fenêtres. En production, les deux sont la même horloge. Les tests de la partie C devront préparer des lignes de journal datées.
+- **Pas de rôle** : tout membre peut faire tourner un secret ou relancer une source (pas de distinction owner/member en Phase 1).
+- **Actions de réponse** : seuls les trois identifiants sont reconnus, et les plages de documentation sont acceptées pour l'IP. À l'exécution (Phase 3), il faudra refuser ces plages hors démo et valider la cible côté fournisseur.

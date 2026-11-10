@@ -96,3 +96,14 @@ class ActivityAction(StrEnum):
     PLAYBOOK_STEP_CHECKED = "playbook_step_checked"
     PLAYBOOK_STEP_UNCHECKED = "playbook_step_unchecked"
     TEXT_GENERATED = "text_generated"
+    # Action de réponse préparée depuis l'incident, jamais exécutée en Phase 1 (2.8 B).
+    ACTION_PREPARED = "action_prepared"
+
+
+class OrganizationAction(StrEnum):
+    """Actions du journal `organization_activity` : hors incident (0010)."""
+
+    SOURCE_CREATED = "source_created"
+    SOURCE_RECONNECT_REQUESTED = "source_reconnect_requested"
+    WEBHOOK_SECRET_ROTATED = "webhook_secret_rotated"  # noqa: S105 - nom d'action
+    NOTIFICATION_PREFERENCES_UPDATED = "notification_preferences_updated"

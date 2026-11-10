@@ -257,6 +257,54 @@ def test_nothing_in_the_repository_executes_code_or_commands() -> None:
     assert offenders == {}
 
 
+# Actions de réponse (2.8 B) : préparées, jamais exécutées en Phase 1. Ce module ne doit
+# rien importer qui puisse agir hors du processus (shell, réseau, SDK des fournisseurs).
+RESPONSE_ACTIONS = ROOT / "apps/api/clearsoc_api/services/actions.py"
+_ACTING_MODULES = {
+    "os",
+    "subprocess",
+    "socket",
+    "ssl",
+    "http",
+    "urllib",
+    "httpx",
+    "requests",
+    "aiohttp",
+    "boto3",
+    "botocore",
+    "aiobotocore",
+    "github",
+    "googleapiclient",
+    "google",
+    "asyncssh",
+    "paramiko",
+    "shutil",
+    "ctypes",
+    "multiprocessing",
+}
+
+
+def test_the_response_actions_are_covered_by_the_scan() -> None:
+    assert RESPONSE_ACTIONS in REPO
+    tree = _tree(RESPONSE_ACTIONS)
+    assert code_execution(tree) == []
+    imported = {
+        (a.name if isinstance(n, ast.Import) else (n.module or "")).split(".")[0]
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Import | ast.ImportFrom)
+        for a in n.names
+    }
+    assert imported & _ACTING_MODULES == set()
+    # Témoin : le détecteur d'import voit bien un import interdit.
+    sample = ast.parse("import subprocess; from boto3 import client")
+    assert {
+        (a.name if isinstance(n, ast.Import) else (n.module or "")).split(".")[0]
+        for n in ast.walk(sample)
+        if isinstance(n, ast.Import | ast.ImportFrom)
+        for a in n.names
+    } & _ACTING_MODULES == {"subprocess", "boto3"}
+
+
 PRODUCT = [
     p for p in REPO if p.is_relative_to(ROOT / "packages") or p.is_relative_to(ROOT / "apps")
 ]

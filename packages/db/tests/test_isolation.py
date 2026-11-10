@@ -47,8 +47,10 @@ ISOLATED_TABLES = ["organizations", *TENANT_TABLES]
 # Sans organisation mais avec leur propre RLS : users (voir test_users.py), sessions et
 # journal d'authentification (0009, voir apps/api/tests/security/test_auth.py).
 IDENTITY_TABLES = ["users", "refresh_tokens", "auth_events"]
-# Tables avec organization_id où l'API ne fait qu'ajouter (aucune avant 0010).
-JOURNAL_TABLES: list[str] = []
+# Journal des actions hors incident (0010) : organization_id, mais l'API ne fait qu'y ajouter
+# des lignes de SON organisation (politique d'INSERT), sans jamais les relire. Ses propres
+# tests : test_organization_activity.py.
+JOURNAL_TABLES = ["organization_activity"]
 # Seule table sans RLS, avec sa justification. Le rôle applicatif n'y a aucun droit.
 NON_ISOLATED_TABLES = {"alembic_version": "version du schéma, lue par Alembic seulement"}
 

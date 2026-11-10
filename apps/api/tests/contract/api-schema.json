@@ -1,0 +1,1097 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "ApiActivity": {
+      "additionalProperties": false,
+      "description": "Une ligne du journal (`GET /incidents/{id}/activity`).",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/ApiActivityAction"
+        },
+        "actor": {
+          "$ref": "#/definitions/ApiActivityActor"
+        },
+        "at": {
+          "$ref": "#/definitions/ApiDateTime"
+        },
+        "details": {
+          "additionalProperties": false,
+          "description": "Détails lisibles, choisis par l'API (jamais les métadonnées internes).",
+          "properties": {
+            "actionId": {
+              "$ref": "#/definitions/ApiResponseActionId"
+            },
+            "from": {
+              "$ref": "#/definitions/ApiIncidentStatus"
+            },
+            "stepId": {
+              "type": "string"
+            },
+            "to": {
+              "$ref": "#/definitions/ApiIncidentStatus"
+            }
+          },
+          "type": "object"
+        },
+        "id": {
+          "pattern": "^[0-9]{1,19}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "actor",
+        "action"
+      ],
+      "type": "object"
+    },
+    "ApiActivityAction": {
+      "enum": [
+        "created",
+        "viewed",
+        "acknowledged",
+        "escalated",
+        "resolved",
+        "reopened",
+        "playbook_step_checked",
+        "playbook_step_unchecked",
+        "text_generated",
+        "action_prepared"
+      ],
+      "type": "string"
+    },
+    "ApiActivityActor": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Nom de l'utilisateur, ou identifiant de l'agent (`analyst`…). Absent si inconnu.",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "user",
+            "agent",
+            "system"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "type": "object"
+    },
+    "ApiActivityPage": {
+      "$ref": "#/definitions/ApiPage%3CApiActivity%3E"
+    },
+    "ApiAttack": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/ApiDateTime"
+        },
+        "country": {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "pattern": "^[A-Z]{2}$",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "code"
+          ],
+          "type": "object"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiUuid"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/definitions/ApiLonLat"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "target": {
+          "additionalProperties": false,
+          "properties": {
+            "coords": {
+              "$ref": "#/definitions/ApiLonLat"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "coords"
+          ],
+          "type": "object"
+        },
+        "type": {
+          "$ref": "#/definitions/ApiAttackType"
+        }
+      },
+      "required": [
+        "id",
+        "ip",
+        "country",
+        "origin",
+        "target",
+        "type",
+        "label",
+        "severity",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ApiAttackType": {
+      "enum": [
+        "brute-force",
+        "scan",
+        "ddos",
+        "api-abuse"
+      ],
+      "type": "string"
+    },
+    "ApiAttacks": {
+      "additionalProperties": false,
+      "description": "`GET /attacks` : les plus récentes d'abord (500 au plus), et l'heure du serveur.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ApiAttack"
+          },
+          "type": "array"
+        },
+        "now": {
+          "$ref": "#/definitions/ApiDateTime"
+        }
+      },
+      "required": [
+        "items",
+        "now"
+      ],
+      "type": "object"
+    },
+    "ApiConnector": {
+      "additionalProperties": false,
+      "description": "`GET /connectors`",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "backfillDays": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "poll",
+            "push"
+          ],
+          "type": "string"
+        },
+        "permissions": {
+          "items": {
+            "$ref": "#/definitions/ApiConnectorPermission"
+          },
+          "type": "array"
+        },
+        "service": {
+          "$ref": "#/definitions/ApiService"
+        }
+      },
+      "required": [
+        "service",
+        "displayName",
+        "mode",
+        "available",
+        "backfillDays",
+        "permissions"
+      ],
+      "type": "object"
+    },
+    "ApiConnectorList": {
+      "$ref": "#/definitions/ApiList%3CApiConnector%3E",
+      "description": "`GET /connectors`"
+    },
+    "ApiConnectorPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "ApiCreatedSource": {
+      "additionalProperties": false,
+      "description": "`POST /sources` (201)",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/ApiSource"
+        },
+        "webhook": {
+          "$ref": "#/definitions/ApiWebhookSecret",
+          "description": "Présent pour une source webhook."
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "ApiCursor": {
+      "description": "Curseur opaque de pagination : à renvoyer tel quel, jamais à interpréter.",
+      "pattern": "^[A-Za-z0-9_-]{16,512}$",
+      "type": "string"
+    },
+    "ApiDashboard": {
+      "additionalProperties": false,
+      "description": "`GET /dashboard`",
+      "properties": {
+        "metrics": {
+          "$ref": "#/definitions/ApiMetrics"
+        },
+        "night": {
+          "$ref": "#/definitions/ApiNight"
+        }
+      },
+      "required": [
+        "night",
+        "metrics"
+      ],
+      "type": "object"
+    },
+    "ApiDateTime": {
+      "description": "Date ISO 8601 UTC, à la seconde, avec `Z` (`2026-11-01T03:42:17Z`).",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+      "type": "string"
+    },
+    "ApiError": {
+      "additionalProperties": false,
+      "description": "Toute erreur : un code stable, jamais de message technique.",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "fields": {
+          "description": "422 : champs du schéma en cause (`body.name`, `query.limit`…).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "type": "object"
+    },
+    "ApiIncident": {
+      "additionalProperties": false,
+      "description": "Élément du feed (`GET /incidents`, `/dashboard`, `/search`).",
+      "properties": {
+        "cve": {
+          "pattern": "^CVE-\\d{4}-\\d{4,7}$",
+          "type": "string"
+        },
+        "detectedAt": {
+          "$ref": "#/definitions/ApiDateTime"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiIncidentId"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "severity": {
+          "$ref": "#/definitions/ApiSeverity"
+        },
+        "source": {
+          "$ref": "#/definitions/ApiSourceRef"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "severity",
+        "title",
+        "detectedAt",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ApiIncidentDetail": {
+      "additionalProperties": false,
+      "description": "`GET /incidents/{id}` : forme plate de la spec, plus `status` (D-8).",
+      "properties": {
+        "cve": {
+          "pattern": "^CVE-\\d{4}-\\d{4,7}$",
+          "type": "string"
+        },
+        "detectedAt": {
+          "$ref": "#/definitions/ApiDateTime"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiIncidentId"
+        },
+        "ip": {
+          "type": "string"
+        },
+        "playbook": {
+          "items": {
+            "$ref": "#/definitions/ApiPlaybookStep"
+          },
+          "type": "array"
+        },
+        "reasoning": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 4,
+          "minItems": 2,
+          "type": "array"
+        },
+        "severity": {
+          "$ref": "#/definitions/ApiSeverity"
+        },
+        "source": {
+          "$ref": "#/definitions/ApiSourceRef"
+        },
+        "status": {
+          "$ref": "#/definitions/ApiIncidentStatus"
+        },
+        "summary": {
+          "$ref": "#/definitions/ApiIncidentSummary"
+        },
+        "textSource": {
+          "description": "Le front n'affiche « Résumé IA » que si `llm`.",
+          "enum": [
+            "template",
+            "llm"
+          ],
+          "type": "string"
+        },
+        "timeline": {
+          "items": {
+            "$ref": "#/definitions/ApiTimelineEvent"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detectedAt",
+        "id",
+        "playbook",
+        "reasoning",
+        "severity",
+        "source",
+        "status",
+        "summary",
+        "textSource",
+        "timeline",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ApiIncidentId": {
+      "description": "Identifiant public d'un incident, propre à l'organisation (D-5).",
+      "pattern": "^inc-[1-9][0-9]{3,8}$",
+      "type": "string"
+    },
+    "ApiIncidentPage": {
+      "$ref": "#/definitions/ApiPage%3CApiIncident%3E"
+    },
+    "ApiIncidentStatus": {
+      "enum": [
+        "open",
+        "acknowledged",
+        "escalated",
+        "resolved"
+      ],
+      "type": "string"
+    },
+    "ApiIncidentStatusChange": {
+      "additionalProperties": false,
+      "description": "`POST /incidents/{id}/acknowledge|resolve|escalate`",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/ApiIncidentId"
+        },
+        "status": {
+          "$ref": "#/definitions/ApiIncidentStatus"
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ApiIncidentSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "exposed": {
+          "additionalProperties": false,
+          "properties": {
+            "heading": {
+              "type": "string"
+            },
+            "lines": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "heading",
+            "lines"
+          ],
+          "type": "object"
+        },
+        "happened": {
+          "type": "string"
+        },
+        "impact": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "happened",
+        "impact",
+        "exposed"
+      ],
+      "type": "object"
+    },
+    "ApiList<ApiConnector>": {
+      "additionalProperties": false,
+      "description": "Liste courte, non paginée.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ApiConnector"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ApiList<ApiMember>": {
+      "additionalProperties": false,
+      "description": "Liste courte, non paginée.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ApiMember"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ApiList<ApiSource>": {
+      "additionalProperties": false,
+      "description": "Liste courte, non paginée.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ApiSource"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ApiLonLat": {
+      "description": "[longitude, latitude]",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "ApiMe": {
+      "additionalProperties": false,
+      "description": "`GET /me`",
+      "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiUuid"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "avatar"
+      ],
+      "type": "object"
+    },
+    "ApiMember": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiUuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/ApiMemberRole"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email",
+        "avatar",
+        "role"
+      ],
+      "type": "object"
+    },
+    "ApiMemberList": {
+      "$ref": "#/definitions/ApiList%3CApiMember%3E",
+      "description": "`GET /team` (lecture seule en Phase 1 : pas d'invitation)."
+    },
+    "ApiMemberRole": {
+      "enum": [
+        "owner",
+        "member"
+      ],
+      "type": "string"
+    },
+    "ApiMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "activeIncidents": {
+          "additionalProperties": false,
+          "properties": {
+            "deltaVsYesterday": {
+              "type": "number"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "value",
+            "deltaVsYesterday"
+          ],
+          "type": "object"
+        },
+        "avgResponseMinutes": {
+          "additionalProperties": false,
+          "description": "Délai moyen entre la création et le premier `acknowledged` (journal), sur 7 jours.",
+          "properties": {
+            "deltaPctVsWeek": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "value": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "value",
+            "deltaPctVsWeek"
+          ],
+          "type": "object"
+        },
+        "lastCritical": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ApiDateTime"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "at"
+          ],
+          "type": "object"
+        },
+        "sources": {
+          "additionalProperties": false,
+          "properties": {
+            "connected": {
+              "type": "number"
+            },
+            "total": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "connected",
+            "total"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "activeIncidents",
+        "avgResponseMinutes",
+        "sources",
+        "lastCritical"
+      ],
+      "type": "object"
+    },
+    "ApiNight": {
+      "additionalProperties": false,
+      "properties": {
+        "critical": {
+          "description": "Incidents détectés pendant la fenêtre, quel que soit leur statut actuel.",
+          "type": "number"
+        },
+        "end": {
+          "$ref": "#/definitions/ApiDateTime"
+        },
+        "incidents": {
+          "items": {
+            "$ref": "#/definitions/ApiIncident"
+          },
+          "type": "array"
+        },
+        "period": {
+          "description": "Déjà formatée : « 23h → 8h ».",
+          "type": "string"
+        },
+        "safeSources": {
+          "description": "Sources en ligne (ou en synchro) sans incident critique ni warning pendant la nuit.",
+          "type": "number"
+        },
+        "start": {
+          "$ref": "#/definitions/ApiDateTime",
+          "description": "Fenêtre de la dernière nuit écoulée, 23h → 8h dans le fuseau de l'utilisateur."
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "warning": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "start",
+        "end",
+        "period",
+        "timezone",
+        "critical",
+        "warning",
+        "safeSources",
+        "incidents"
+      ],
+      "type": "object"
+    },
+    "ApiNotificationPreferences": {
+      "additionalProperties": false,
+      "description": "`GET` et `PUT /me/notification-preferences`",
+      "properties": {
+        "criticalOnly": {
+          "type": "boolean"
+        },
+        "email": {
+          "type": "boolean"
+        },
+        "slack": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "email",
+        "slack",
+        "criticalOnly"
+      ],
+      "type": "object"
+    },
+    "ApiPage<ApiActivity>": {
+      "additionalProperties": false,
+      "description": "Liste paginée par curseur. `nextCursor` vaut `null` sur la dernière page.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ApiActivity"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "description": "Nombre total d'éléments avec les mêmes filtres.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "items",
+        "nextCursor",
+        "total"
+      ],
+      "type": "object"
+    },
+    "ApiPage<ApiIncident>": {
+      "additionalProperties": false,
+      "description": "Liste paginée par curseur. `nextCursor` vaut `null` sur la dernière page.",
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/definitions/ApiIncident"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "description": "Nombre total d'éléments avec les mêmes filtres.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "items",
+        "nextCursor",
+        "total"
+      ],
+      "type": "object"
+    },
+    "ApiPlaybookProgress": {
+      "additionalProperties": false,
+      "description": "`GET` et `PUT /incidents/{id}/playbook-progress` : étapes cochées (D-17, partagées).",
+      "properties": {
+        "done": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "done"
+      ],
+      "type": "object"
+    },
+    "ApiPlaybookStep": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description"
+      ],
+      "type": "object"
+    },
+    "ApiPreparedAction": {
+      "additionalProperties": false,
+      "description": "`POST /incidents/{id}/actions`",
+      "properties": {
+        "actionId": {
+          "$ref": "#/definitions/ApiResponseActionId"
+        },
+        "incidentId": {
+          "$ref": "#/definitions/ApiIncidentId"
+        },
+        "preview": {
+          "description": "Ce qui serait fait, en clair. Rien n'est exécuté avant les connecteurs (Phase 3).",
+          "type": "string"
+        },
+        "status": {
+          "const": "prepared",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "actionId",
+        "incidentId",
+        "preview"
+      ],
+      "type": "object"
+    },
+    "ApiResponseActionId": {
+      "enum": [
+        "ACTION_DISABLE_ACCESS_KEY",
+        "ACTION_BLOCK_IP",
+        "ACTION_CLOSE_PUBLIC_ACCESS"
+      ],
+      "type": "string"
+    },
+    "ApiSearchResults": {
+      "additionalProperties": false,
+      "description": "`GET /search?q=` (les « actions » de la palette restent statiques côté front, D-9).",
+      "properties": {
+        "incidents": {
+          "items": {
+            "$ref": "#/definitions/ApiIncident"
+          },
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/definitions/ApiSource"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "incidents",
+        "sources"
+      ],
+      "type": "object"
+    },
+    "ApiService": {
+      "enum": [
+        "aws",
+        "gcp",
+        "github",
+        "webhook"
+      ],
+      "type": "string"
+    },
+    "ApiSeverity": {
+      "enum": [
+        "critical",
+        "warning",
+        "safe",
+        "info"
+      ],
+      "type": "string"
+    },
+    "ApiSource": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiUuid"
+        },
+        "lastSyncAt": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiDateTime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`null` tant qu'aucune synchronisation n'a eu lieu."
+        },
+        "name": {
+          "type": "string"
+        },
+        "service": {
+          "$ref": "#/definitions/ApiService"
+        },
+        "status": {
+          "$ref": "#/definitions/ApiSourceStatus"
+        }
+      },
+      "required": [
+        "id",
+        "service",
+        "name",
+        "account",
+        "status",
+        "lastSyncAt"
+      ],
+      "type": "object"
+    },
+    "ApiSourceList": {
+      "$ref": "#/definitions/ApiList%3CApiSource%3E",
+      "description": "`GET /sources`"
+    },
+    "ApiSourceReconnect": {
+      "additionalProperties": false,
+      "description": "`POST /sources/{id}/reconnect`",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/ApiSource"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "ApiSourceRef": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "service": {
+          "$ref": "#/definitions/ApiService"
+        }
+      },
+      "required": [
+        "service",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ApiSourceStatus": {
+      "enum": [
+        "online",
+        "offline",
+        "syncing",
+        "error"
+      ],
+      "type": "string"
+    },
+    "ApiTimelineEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/ApiDateTime"
+        },
+        "id": {
+          "$ref": "#/definitions/ApiUuid"
+        },
+        "source": {
+          "$ref": "#/definitions/ApiSourceRef"
+        },
+        "title": {
+          "type": "string"
+        },
+        "trigger": {
+          "const": true,
+          "description": "Présent (et vrai) sur le seul événement déclencheur.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "title",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ApiUuid": {
+      "description": "UUID (sources, attaques, membres).",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "type": "string"
+    },
+    "ApiWebhookSecret": {
+      "additionalProperties": false,
+      "description": "Secret de signature d'un webhook : renvoyé une seule fois (création, rotation).",
+      "properties": {
+        "ingestPath": {
+          "description": "Chemin à appeler, à préfixer par l'URL publique de l'API.",
+          "type": "string"
+        },
+        "secret": {
+          "pattern": "^whsec_[A-Za-z0-9_-]{43}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ingestPath",
+        "secret"
+      ],
+      "type": "object"
+    }
+  }
+}

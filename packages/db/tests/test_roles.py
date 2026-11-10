@@ -66,6 +66,10 @@ EXPECTED_TABLE_PRIVILEGES: dict[str, dict[str, set[str]]] = {
         "refresh_tokens": {"SELECT", "INSERT", "UPDATE(revoked_at, used_at)"},
         # Journal d'authentification : ajout seulement.
         "auth_events": {"INSERT"},
+        # Journal des actions hors incident (0010) : ajout seulement, horodaté par la base.
+        "organization_activity": {
+            "INSERT(action, actor_id, actor_type, id, metadata, organization_id, subject_id)"
+        },
     },
     AGENTS: {
         # Numéro d'incident (compteur verrouillé) et sel des empreintes de credentials.
@@ -97,9 +101,12 @@ EXPECTED_TABLE_PRIVILEGES: dict[str, dict[str, set[str]]] = {
 
 # Fonctions SECURITY DEFINER (elles contournent la RLS) que chaque rôle peut appeler.
 EXPECTED_DEFINER_FUNCTIONS: dict[str, set[str]] = {
+    # incident_has_credential (0010) : « cette clé fait-elle partie de l'incident ? », sans
+    # jamais donner le sel des empreintes à l'API.
     API: {
         "auth_find_user",
         "auth_refresh_lookup",
+        "incident_has_credential",
         "webhook_find_source",
     },
     AGENTS: {"poller_list_sources"},
@@ -283,9 +290,10 @@ TABLES = [
     "incident_activity",
     "refresh_tokens",
     "auth_events",
+    "organization_activity",
 ]
 # Tables que l'API écrit sans jamais les relire.
-WRITE_ONLY = {"raw_events", "auth_events"}
+WRITE_ONLY = {"raw_events", "auth_events", "organization_activity"}
 
 
 @pytest.mark.parametrize("table", TABLES)

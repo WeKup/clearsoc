@@ -1,6 +1,6 @@
 """Modèles SQLAlchemy. Importer ce module enregistre toutes les tables dans `Base.metadata`."""
 
-from .activity import IncidentActivity
+from .activity import IncidentActivity, OrganizationActivity
 from .attack import Attack
 from .auth import AuthEvent, AuthEventType, RefreshToken
 from .base import Base
@@ -40,6 +40,7 @@ __all__ = [
     "Membership",
     "NotificationPreferences",
     "Organization",
+    "OrganizationActivity",
     "RawEvent",
     "RefreshToken",
     "Source",

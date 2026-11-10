@@ -119,6 +119,7 @@ dev = [
     "asyncpg-stubs>=0.32.0",
     "httpx>=0.28",
     "hypothesis>=6.170.14",
+    "jsonschema>=4.23",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
     "pre-commit>=4.7.0",
