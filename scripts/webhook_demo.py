@@ -6,7 +6,7 @@ en 2.8 avec l'authentification). Il ne sert qu'en local.
 1. Créer une organisation et une source webhook (affiche l'URL et le secret, UNE fois) :
 
        uv run python -m scripts.webhook_demo create-source --name "Grafana"
-       # lit DATABASE_URL (rôle clearsoc_app) et ENCRYPTION_KEY
+       # lit DATABASE_API_URL (rôle clearsoc_api) et ENCRYPTION_KEY
 
 2. Envoyer un événement signé. Le secret est lu dans une variable d'environnement, jamais
    en argument (il finirait dans l'historique du shell et la liste des processus) :
@@ -77,7 +77,7 @@ def sign(secret: str, timestamp: str, body: bytes) -> str:
 
 
 async def create_source(name: str, base_url: str) -> None:
-    engine = create_engine(os.environ["DATABASE_URL"], pool_size=1, max_overflow=0)
+    engine = create_engine(os.environ["DATABASE_API_URL"], pool_size=1, max_overflow=0)
     sessions = create_sessionmaker(engine)
     cipher = CredentialCipher.from_setting(os.environ["ENCRYPTION_KEY"])
     org_id = uuid.uuid4()

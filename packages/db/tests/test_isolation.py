@@ -2,7 +2,8 @@
 
 Un utilisateur de l'organisation A ne peut lire, modifier, supprimer ni créer aucune
 donnée de l'organisation B, même avec une requête qui oublie de filtrer, et une session
-sans organisation ne voit rien. Toutes les requêtes passent par le rôle applicatif.
+sans organisation ne voit rien. Toutes les requêtes passent par un rôle réel : chaque test
+est joué avec le rôle de l'API puis avec celui des agents (`app_role`).
 """
 
 import asyncio
@@ -16,10 +17,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clearsoc_db.roles import APP_ROLE
+from clearsoc_db.roles import AGENTS_ROLE, API_ROLE
 from clearsoc_db.session import create_engine, create_sessionmaker
 from clearsoc_db.tenancy import tenant_session
 from db_factories import OrgGraph, add_activity, insert_row, row_values, seed_org
+from infra_types import DatabaseUrls
 
 pytestmark = pytest.mark.docker
 
@@ -42,30 +44,52 @@ TENANT_TABLES = [
 ]
 ISOLATED_TABLES = ["organizations", *TENANT_TABLES]
 
-# users n'a pas d'organisation mais a sa propre RLS (voir test_users.py).
-IDENTITY_TABLES = ["users"]
+# Sans organisation mais avec leur propre RLS : users (voir test_users.py), sessions et
+# journal d'authentification (0009, voir apps/api/tests/security/test_auth.py).
+IDENTITY_TABLES = ["users", "refresh_tokens", "auth_events"]
+# Tables avec organization_id où l'API ne fait qu'ajouter (aucune avant 0010).
+JOURNAL_TABLES: list[str] = []
 # Seule table sans RLS, avec sa justification. Le rôle applicatif n'y a aucun droit.
 NON_ISOLATED_TABLES = {"alembic_version": "version du schéma, lue par Alembic seulement"}
 
 # Colonne qui désigne l'organisation propriétaire de la ligne.
 OWNER = {"organizations": "id"}
 
-# Une colonne que le rôle applicatif a le droit de modifier, par table. Les tables absentes
-# n'ont aucun droit UPDATE (journal, événements bruts, chronologie…).
+# Une colonne que chaque rôle a le droit de modifier, par table. Les tables absentes n'ont
+# aucun droit UPDATE pour ce rôle (la liste complète des droits : test_roles.py).
 UPDATABLE = {
-    "organizations": "name",
-    "memberships": "role",
-    "invitations": "accepted_at",
-    "notification_preferences": "email_enabled",
-    "sources": "name",
-    "alerts": "title",
-    "incidents": "title",
+    API_ROLE: {
+        "notification_preferences": "email_enabled",
+        "sources": "status",
+        "incidents": "status",
+    },
+    AGENTS_ROLE: {
+        "organizations": "next_incident_number",
+        "sources": "status",
+        "alerts": "event_count",
+        "incidents": "title",
+    },
 }
 
-# Tables où le rôle applicatif peut supprimer des lignes.
-DELETABLE = {"memberships", "invitations", "sources", "incident_playbook_progress"}
+# Tables où chaque rôle peut supprimer des lignes.
+DELETABLE = {API_ROLE: {"incident_playbook_progress"}, AGENTS_ROLE: set()}
+
+# Tables que le rôle ne peut pas lire du tout : la lecture est refusée, pas seulement vide.
+UNREADABLE = {
+    API_ROLE: {"raw_events"},
+    AGENTS_ROLE: {
+        "memberships",
+        "invitations",
+        "notification_preferences",
+        "incident_playbook_progress",
+    },
+}
 
 Sessions = async_sessionmaker[AsyncSession]
+
+
+def _url(db_urls: DatabaseUrls, role: str) -> str:
+    return db_urls.api if role == API_ROLE else db_urls.agents
 
 
 def owner_column(table: str) -> str:
@@ -86,29 +110,31 @@ async def expect_rejected(session: AsyncSession, sql: str, params: dict[str, obj
 
 
 @pytest.fixture
-async def orgs(app_sessions: Sessions) -> tuple[OrgGraph, OrgGraph]:
-    a = await seed_org(app_sessions, "a")
-    b = await seed_org(app_sessions, "b")
+async def orgs(seed_sessions: Sessions) -> tuple[OrgGraph, OrgGraph]:
+    a = await seed_org(seed_sessions, "a")
+    b = await seed_org(seed_sessions, "b")
     # Le journal a ses propres règles d'écriture (trigger) : il est rempli à part.
-    await add_activity(app_sessions, a)
-    await add_activity(app_sessions, b)
+    await add_activity(seed_sessions, a)
+    await add_activity(seed_sessions, b)
     return a, b
 
 
 # --- Le rôle applicatif ----------------------------------------------------------------
 
 
-async def test_tests_connect_with_the_application_role(app_sessions: Sessions) -> None:
+async def test_tests_connect_with_the_application_role(
+    app_sessions: Sessions, app_role: str
+) -> None:
     async with app_sessions() as session:
         current = (await session.execute(text("SELECT current_user"))).scalar_one()
-    assert current == APP_ROLE
+    assert current == app_role
 
 
-async def test_application_role_is_not_privileged(admin: asyncpg.Connection) -> None:
+async def test_application_role_is_not_privileged(admin: asyncpg.Connection, app_role: str) -> None:
     role = await admin.fetchrow(
         "SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb"
         " FROM pg_roles WHERE rolname = $1",
-        APP_ROLE,
+        app_role,
     )
     assert role is not None
     assert role["rolsuper"] is False
@@ -122,12 +148,12 @@ async def test_application_role_is_not_privileged(admin: asyncpg.Connection) -> 
         WHERE r.rolname <> $1 AND pg_has_role($1, r.oid, 'MEMBER')
           AND (r.rolsuper OR r.rolbypassrls)
         """,
-        APP_ROLE,
+        app_role,
     )
     assert privileged_parents == 0
     # Propriétaire d'une table, il échapperait à la RLS non forcée et pourrait la désactiver.
     owned = await admin.fetchval(
-        "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = $1", APP_ROLE
+        "SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = $1", app_role
     )
     assert owned == 0
 
@@ -149,18 +175,20 @@ async def test_every_table_is_classified(admin: asyncpg.Connection) -> None:
             """
         )
     }
-    assert with_org == set(TENANT_TABLES)
-    assert tables == set(ISOLATED_TABLES) | set(IDENTITY_TABLES) | set(NON_ISOLATED_TABLES)
+    assert with_org == set(TENANT_TABLES) | set(JOURNAL_TABLES)
+    assert tables == (
+        set(ISOLATED_TABLES) | set(IDENTITY_TABLES) | set(JOURNAL_TABLES) | set(NON_ISOLATED_TABLES)
+    )
 
 
 async def test_application_role_has_no_right_on_unprotected_tables(
-    admin: asyncpg.Connection,
+    admin: asyncpg.Connection, app_role: str
 ) -> None:
     for table in NON_ISOLATED_TABLES:
         for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
             assert not await admin.fetchval(
-                "SELECT has_table_privilege($1, $2, $3)", APP_ROLE, table, privilege
-            ), f"{APP_ROLE} a {privilege} sur {table}"
+                "SELECT has_table_privilege($1, $2, $3)", app_role, table, privilege
+            ), f"{app_role} a {privilege} sur {table}"
 
 
 async def test_row_level_security_is_enabled_and_forced(admin: asyncpg.Connection) -> None:
@@ -172,13 +200,15 @@ async def test_row_level_security_is_enabled_and_forced(admin: asyncpg.Connectio
         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname = ANY($1::text[])
         """,
-        [*ISOLATED_TABLES, *IDENTITY_TABLES],
+        [*ISOLATED_TABLES, *IDENTITY_TABLES, *JOURNAL_TABLES],
     )
     state = {
         r["relname"]: (r["relrowsecurity"], r["relforcerowsecurity"], r["policies"] > 0)
         for r in rows
     }
-    assert state == dict.fromkeys([*ISOLATED_TABLES, *IDENTITY_TABLES], (True, True, True))
+    assert state == dict.fromkeys(
+        [*ISOLATED_TABLES, *IDENTITY_TABLES, *JOURNAL_TABLES], (True, True, True)
+    )
 
 
 # --- Lire, modifier, supprimer, créer chez une autre organisation --------------------------
@@ -186,21 +216,24 @@ async def test_row_level_security_is_enabled_and_forced(admin: asyncpg.Connectio
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_reads_only_its_own_organization(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str, app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     a, _ = orgs
     async with tenant_session(app_sessions, a.org_id) as session:
+        if table in UNREADABLE[app_role]:
+            await expect_rejected(session, f"SELECT 1 FROM {table}", {})
+            return
         # Requête volontairement sans WHERE : c'est la base qui doit filtrer.
         assert await visible_owners(session, table) == {a.org_id}
 
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_cannot_update_another_organization(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str, app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     a, b = orgs
     owner = owner_column(table)
-    column = UPDATABLE.get(table)
+    column = UPDATABLE[app_role].get(table)
     async with tenant_session(app_sessions, a.org_id) as session:
         if column is None:
             await expect_rejected(session, f"UPDATE {table} SET {owner} = {owner}", {})
@@ -213,12 +246,16 @@ async def test_cannot_update_another_organization(
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_cannot_delete_another_organization(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str,
+    app_sessions: Sessions,
+    seed_sessions: Sessions,
+    app_role: str,
+    orgs: tuple[OrgGraph, OrgGraph],
 ) -> None:
     a, b = orgs
     owner = owner_column(table)
     async with tenant_session(app_sessions, a.org_id) as session:
-        if table not in DELETABLE:
+        if table not in DELETABLE[app_role]:
             await expect_rejected(
                 session, f"DELETE FROM {table} WHERE {owner} = :b", {"b": b.org_id}
             )
@@ -227,13 +264,13 @@ async def test_cannot_delete_another_organization(
             text(f"DELETE FROM {table} WHERE {owner} = :b"), {"b": b.org_id}
         )
         assert result.rowcount == 0  # type: ignore[attr-defined]
-    async with tenant_session(app_sessions, b.org_id) as session:
-        assert await visible_owners(session, table) == {b.org_id}
+    async with tenant_session(seed_sessions, b.org_id) as session:
+        assert b.org_id in await visible_owners(session, table)
 
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_cannot_insert_into_another_organization(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str, app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     a, b = orgs
     values = (
@@ -249,7 +286,7 @@ async def test_cannot_insert_into_another_organization(
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_cannot_move_a_row_to_another_organization(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str, app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     a, b = orgs
     owner = owner_column(table)
@@ -262,15 +299,24 @@ async def test_cannot_move_a_row_to_another_organization(
 
 
 async def test_rows_cannot_reference_another_organization(
-    app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
-    """Une alerte de A ne peut pas pointer vers la source de B (clés étrangères composites)."""
+    """Une ligne de A ne peut pas pointer vers une ligne de B (clés étrangères composites).
+
+    Agents : une alerte de A vers la source de B. API : une case du playbook de A vers
+    l'incident de B.
+    """
     a, b = orgs
-    values = row_values("alerts", a) | {"source_id": b.source_id, "raw_event_id": None}
+    if app_role == AGENTS_ROLE:
+        table = "alerts"
+        values = row_values("alerts", a) | {"source_id": b.source_id, "raw_event_id": None}
+    else:
+        table = "incident_playbook_progress"
+        values = row_values(table, a) | {"incident_id": b.incident_id}
     async with tenant_session(app_sessions, a.org_id) as session:
         with pytest.raises(DBAPIError, match="foreign key"):
             async with session.begin_nested():
-                await insert_row(session, "alerts", values)
+                await insert_row(session, table, values)
 
 
 # --- Sans organisation fixée ----------------------------------------------------------------
@@ -278,7 +324,7 @@ async def test_rows_cannot_reference_another_organization(
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_without_organization_nothing_is_visible(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str, app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     """Sans SET LOCAL : zéro ligne ou une erreur, jamais tout."""
     async with app_sessions() as session, session.begin():
@@ -291,7 +337,7 @@ async def test_without_organization_nothing_is_visible(
 
 @pytest.mark.parametrize("table", ISOLATED_TABLES)
 async def test_without_organization_nothing_can_be_written(
-    table: str, app_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+    table: str, app_sessions: Sessions, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     _, b = orgs
     values = (
@@ -306,11 +352,11 @@ async def test_without_organization_nothing_can_be_written(
 
 
 async def test_organization_does_not_leak_through_the_connection_pool(
-    db_urls: object, orgs: tuple[OrgGraph, OrgGraph]
+    db_urls: DatabaseUrls, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     """Une seule connexion physique, réutilisée par A, puis sans organisation, puis par B."""
     a, b = orgs
-    engine = create_engine(db_urls.app, pool_size=1, max_overflow=0)  # type: ignore[attr-defined]
+    engine = create_engine(_url(db_urls, app_role), pool_size=1, max_overflow=0)
     sessions = create_sessionmaker(engine)
     pids = set()
     try:
@@ -335,7 +381,7 @@ class _AbortError(Exception):
 
 
 async def test_concurrent_organizations_on_a_single_connection_never_leak(
-    db_urls: object, orgs: tuple[OrgGraph, OrgGraph]
+    db_urls: DatabaseUrls, app_role: str, orgs: tuple[OrgGraph, OrgGraph]
 ) -> None:
     """Risque R-6 : deux organisations en concurrence sur un pool d'UNE connexion.
 
@@ -345,7 +391,7 @@ async def test_concurrent_organizations_on_a_single_connection_never_leak(
     transaction qui l'a posée, ni après un commit, ni après un rollback.
     """
     a, b = orgs
-    engine = create_engine(db_urls.app, pool_size=1, max_overflow=0)  # type: ignore[attr-defined]
+    engine = create_engine(_url(db_urls, app_role), pool_size=1, max_overflow=0)
     sessions = create_sessionmaker(engine)
     pids: set[int] = set()
     seen: list[tuple[uuid.UUID | None, set[uuid.UUID]]] = []

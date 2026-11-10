@@ -1,9 +1,10 @@
 """Configuration du processus des agents, lue et validée au démarrage.
 
-- `DATABASE_URL` : rôle applicatif (`clearsoc_app`), sous RLS. Triage, Analyst, poller.
+- `DATABASE_AGENTS_URL` : rôle des agents (`clearsoc_agents`), sous RLS. Triage, Analyst,
+  poller. Vérifié au démarrage (`require_role`) : jamais le rôle de l'API.
 - `DATABASE_MAINTENANCE_URL` : rôle `clearsoc_maintenance`, pour la purge SEULEMENT. Facultatif :
   sans elle, la purge ne tourne pas (avertissement au démarrage). Elle n'est jamais remplacée
-  par `DATABASE_URL`, et elle doit en être différente.
+  par `DATABASE_AGENTS_URL`, et elle doit en être différente.
 - `REDIS_URL`, `ENCRYPTION_KEY` (credentials des sources, pour le poller).
 - `LLM_PROVIDER` : provider de texte, `template` par défaut. Un provider inconnu ou pas encore
   disponible (`gemini` avant l'étape 3.8, `anthropic`) est refusé au démarrage.
@@ -41,7 +42,7 @@ class AgentSettings:
         env = os.environ if env is None else env
         maintenance = env.get("DATABASE_MAINTENANCE_URL", "").strip() or None
         settings = cls(
-            database_url=_required(env, "DATABASE_URL"),
+            database_url=_required(env, "DATABASE_AGENTS_URL"),
             redis_url=_required(env, "REDIS_URL"),
             encryption_key=_required(env, "ENCRYPTION_KEY"),
             database_maintenance_url=None if maintenance == "change-me" else maintenance,
@@ -53,6 +54,7 @@ class AgentSettings:
             raise SettingsError(str(exc)) from None
         if settings.database_maintenance_url == settings.database_url:
             raise SettingsError(
-                "DATABASE_MAINTENANCE_URL doit utiliser le rôle de maintenance, pas DATABASE_URL"
+                "DATABASE_MAINTENANCE_URL doit utiliser le rôle de maintenance,"
+                " pas DATABASE_AGENTS_URL"
             )
         return settings

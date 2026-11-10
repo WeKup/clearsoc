@@ -2,6 +2,7 @@
 
 from .activity import IncidentActivity
 from .attack import Attack
+from .auth import AuthEvent, AuthEventType, RefreshToken
 from .base import Base
 from .incident import (
     EMBEDDING_DIMENSIONS,
@@ -26,6 +27,8 @@ __all__ = [
     "FIRST_INCIDENT_NUMBER",
     "Alert",
     "Attack",
+    "AuthEvent",
+    "AuthEventType",
     "Base",
     "Incident",
     "IncidentActivity",
@@ -38,6 +41,7 @@ __all__ = [
     "NotificationPreferences",
     "Organization",
     "RawEvent",
+    "RefreshToken",
     "Source",
     "User",
 ]

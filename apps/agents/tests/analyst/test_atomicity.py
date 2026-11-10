@@ -69,17 +69,18 @@ class InjectedFailureError(Exception):
     "step", ["_link", "_insert_timeline", "_insert_entities", "_insert_activity", "_insert_attack"]
 )
 async def test_any_failed_write_leaves_nothing(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     triage: TriageAgent,
     analyst: AnalystAgent,
     monkeypatch: pytest.MonkeyPatch,
     step: str,
 ) -> None:
-    source = await create_org_with_source(app_sessions, region="eu-west-3", name="prod-eu-west-3")
-    message = await make_alert(triage, app_sessions, redis, source, _mappable_event())
+    source = await create_org_with_source(seed_sessions, region="eu-west-3", name="prod-eu-west-3")
+    message = await make_alert(triage, agent_sessions, redis, source, _mappable_event())
     org = source.organization_id
-    before = await _counts(app_sessions, org)
+    before = await _counts(agent_sessions, org)
 
     real = getattr(analyst_module, step)
 
@@ -90,11 +91,11 @@ async def test_any_failed_write_leaves_nothing(
     monkeypatch.setattr(analyst_module, step, failing)
     with pytest.raises(InjectedFailureError):
         await analyst.process(Delivery(message, "1-0", 1))
-    assert await _counts(app_sessions, org) == before
+    assert await _counts(agent_sessions, org) == before
 
     monkeypatch.setattr(analyst_module, step, real)
     await analyst.process(Delivery(message, "1-0", 2))
-    after = await _counts(app_sessions, org)
+    after = await _counts(agent_sessions, org)
     assert after == {
         "incidents": 1,
         "incident_alerts": 1,
@@ -104,7 +105,7 @@ async def test_any_failed_write_leaves_nothing(
         "attacks": 1,
         "next_incident_number": 1001,
     }
-    async with tenant_session(app_sessions, org) as session:
+    async with tenant_session(agent_sessions, org) as session:
         assert await verify_activity_journal(session) == []
         [incident] = (await session.execute(select(Incident))).scalars()
         assert incident.public_id == "inc-1000"  # le numéro de l'essai raté n'a pas été perdu

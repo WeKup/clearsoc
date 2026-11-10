@@ -96,7 +96,8 @@ def _recon(ip: str = ATTACKER_IP, *, geo: dict[str, Any] | None = GEO, **fields:
 
 
 async def _attacks(
-    app_sessions: Sessions,
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
     redis: aioredis.Redis,
     triage: TriageAgent,
     analyst: AnalystAgent,
@@ -104,18 +105,22 @@ async def _attacks(
     **source: Any,
 ) -> list[Attack]:
     src = await create_org_with_source(
-        app_sessions, **{"region": "eu-west-3", "name": "prod-eu-west-3", **source}
+        seed_sessions, **{"region": "eu-west-3", "name": "prod-eu-west-3", **source}
     )
-    message = await make_alert(triage, app_sessions, redis, src, ev)
+    message = await make_alert(triage, agent_sessions, redis, src, ev)
     await analyst.process(Delivery(message, "1-0", 1))
-    return await rows_of(app_sessions, src.organization_id, Attack)
+    return await rows_of(agent_sessions, src.organization_id, Attack)
 
 
 @pytest.mark.docker
 async def test_mappable_alert_becomes_an_attack(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    [attack] = await _attacks(app_sessions, redis, triage, analyst, _recon())
+    [attack] = await _attacks(seed_sessions, agent_sessions, redis, triage, analyst, _recon())
     assert (attack.attack_type, attack.label, attack.severity) == (
         "scan",
         "Port probe sur 22/tcp",
@@ -147,29 +152,34 @@ async def test_mappable_alert_becomes_an_attack(
     ],
 )
 async def test_no_attack_when_something_is_missing(
-    app_sessions: Sessions,
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
     redis: aioredis.Redis,
     triage: TriageAgent,
     analyst: AnalystAgent,
     ev: Any,
     source: dict[str, Any],
 ) -> None:
-    assert await _attacks(app_sessions, redis, triage, analyst, ev, **source) == []
+    assert await _attacks(seed_sessions, agent_sessions, redis, triage, analyst, ev, **source) == []
 
 
 @pytest.mark.docker
 async def test_documentation_ips_are_mapped_for_demo_sources(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
     attacks = await _attacks(
-        app_sessions, redis, triage, analyst, _recon("203.0.113.9"), is_demo=True
+        seed_sessions, agent_sessions, redis, triage, analyst, _recon("203.0.113.9"), is_demo=True
     )
     assert [str(a.ip) for a in attacks] == ["203.0.113.9"]
 
 
 @pytest.mark.docker
 async def test_geolocator_is_used_when_the_event_has_no_location(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
 ) -> None:
     asked: list[str] = []
 
@@ -177,18 +187,18 @@ async def test_geolocator_is_used_when_the_event_has_no_location(
         asked.append(ip)
         return GeoPoint("FR", "France", 2.35, 48.86)
 
-    agent = AnalystAgent(app_sessions, redis, geolocate=geolocate)
-    [attack] = await _attacks(app_sessions, redis, triage, agent, _recon(geo=None))
+    agent = AnalystAgent(agent_sessions, redis, geolocate=geolocate)
+    [attack] = await _attacks(seed_sessions, agent_sessions, redis, triage, agent, _recon(geo=None))
     assert asked == [ATTACKER_IP]
     assert attack.country_code == "FR"
 
 
 @pytest.mark.docker
 async def test_event_location_is_not_resolved_again(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
 ) -> None:
     async def geolocate(ip: str) -> GeoPoint | None:
         raise AssertionError("ne doit pas être appelé")
 
-    agent = AnalystAgent(app_sessions, redis, geolocate=geolocate)
-    assert len(await _attacks(app_sessions, redis, triage, agent, _recon())) == 1
+    agent = AnalystAgent(agent_sessions, redis, geolocate=geolocate)
+    assert len(await _attacks(seed_sessions, agent_sessions, redis, triage, agent, _recon())) == 1

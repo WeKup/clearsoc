@@ -15,7 +15,7 @@ voulu.
     uv run python -m clearsoc_queue.replay --organization-id <uuid> --since 2026-11-06T00:00:00Z
     uv run python -m clearsoc_queue.replay --organization-id <uuid> --since … --dry-run
 
-Variables d'environnement : DATABASE_URL (rôle applicatif) et REDIS_URL.
+Variables d'environnement : DATABASE_AGENTS_URL (rôle des agents) et REDIS_URL.
 """
 
 import argparse
@@ -169,10 +169,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 async def _main(args: argparse.Namespace) -> int:
-    database_url = os.environ.get("DATABASE_URL")
+    database_url = os.environ.get("DATABASE_AGENTS_URL")
     redis_url = os.environ.get("REDIS_URL")
     if not database_url or not redis_url:
-        sys.stderr.write("DATABASE_URL et REDIS_URL doivent être définies.\n")
+        sys.stderr.write("DATABASE_AGENTS_URL et REDIS_URL doivent être définies.\n")
         return 2
     engine = create_engine(database_url, pool_size=2, max_overflow=0)
     redis = aioredis.from_url(redis_url, decode_responses=True)

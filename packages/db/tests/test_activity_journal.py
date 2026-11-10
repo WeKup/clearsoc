@@ -18,8 +18,8 @@ Sessions = async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture
-async def org(app_sessions: Sessions) -> OrgGraph:
-    return await seed_org(app_sessions, "journal")
+async def org(seed_sessions: Sessions) -> OrgGraph:
+    return await seed_org(seed_sessions, "journal")
 
 
 async def test_database_fills_sequence_time_and_hashes(

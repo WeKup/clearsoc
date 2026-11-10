@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import APIRouter, Request, Response
 from sqlalchemy import select
 
+from clearsoc_api.security.clientip import client_ip
 from clearsoc_api.security.ratelimit import RateLimitRule, SlidingWindowLimiter
 from clearsoc_connectors.ingest import SourceRef, ingest
 from clearsoc_connectors.webhook import (
@@ -119,7 +120,8 @@ class WebhookReceiver:
 
     async def handle(self, raw_source_id: str, request: Request) -> Response:
         source_id = _parse_uuid(raw_source_id)
-        ip = request.client.host if request.client else "unknown"
+        # Derrière N proxys de confiance (TRUSTED_PROXY_HOPS), X-Forwarded-For lu par la droite.
+        ip = client_ip(request, self.deps.auth.trusted_proxy_hops)
         now = self.deps.clock()
         context = {"source_id": str(source_id) if source_id else None, "client_ip": ip}
 

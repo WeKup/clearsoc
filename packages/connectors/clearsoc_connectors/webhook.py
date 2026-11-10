@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import select
+from sqlalchemy import insert, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clearsoc_db.models import Source
@@ -274,6 +274,37 @@ def _source_name(name: str) -> str:
     return cleaned
 
 
+async def insert_webhook_source(
+    session: AsyncSession,
+    cipher: CredentialCipher,
+    organization_id: uuid.UUID,
+    *,
+    name: str,
+    field_mapping: Mapping[str, object] | None = None,
+    created_by: uuid.UUID | None = None,
+) -> CreatedWebhookSource:
+    """Écrit la source dans la transaction de l'appelant (qui y écrit aussi son journal)."""
+    mapping = FieldMapping.parse(field_mapping)
+    secret = generate_webhook_secret()
+    source_id = uuid.uuid4()
+    # Colonnes explicites, sans RETURNING : l'API n'a le droit d'écrire que celles-ci (0008).
+    await session.execute(
+        insert(Source).values(
+            id=source_id,
+            organization_id=organization_id,
+            created_by=created_by,
+            service=Service.WEBHOOK.value,
+            name=_source_name(name),
+            account="webhook",
+            credentials_encrypted=cipher.encrypt_credentials({"hmac_secret": secret.reveal()}),
+            # Rien à synchroniser : la source est prête à recevoir dès sa création.
+            status=SourceStatus.ONLINE.value,
+            field_mapping=mapping.to_json(),
+        )
+    )
+    return CreatedWebhookSource(source_id=source_id, secret=secret)
+
+
 async def create_webhook_source(
     sessions: async_sessionmaker[AsyncSession],
     cipher: CredentialCipher,
@@ -284,25 +315,39 @@ async def create_webhook_source(
     created_by: uuid.UUID | None = None,
 ) -> CreatedWebhookSource:
     """Crée la source et renvoie son secret, en clair pour la seule et unique fois."""
-    mapping = FieldMapping.parse(field_mapping)
-    secret = generate_webhook_secret()
-    source_id = uuid.uuid4()
     async with tenant_session(sessions, organization_id) as session:
-        session.add(
-            Source(
-                id=source_id,
-                organization_id=organization_id,
-                created_by=created_by,
-                service=Service.WEBHOOK.value,
-                name=_source_name(name),
-                account="webhook",
-                credentials_encrypted=cipher.encrypt_credentials({"hmac_secret": secret.reveal()}),
-                # Rien à synchroniser : la source est prête à recevoir dès sa création.
-                status=SourceStatus.ONLINE.value,
-                field_mapping=mapping.to_json(),
-            )
+        return await insert_webhook_source(
+            session,
+            cipher,
+            organization_id,
+            name=name,
+            field_mapping=field_mapping,
+            created_by=created_by,
         )
-    return CreatedWebhookSource(source_id=source_id, secret=secret)
+
+
+async def replace_webhook_secret(
+    session: AsyncSession, cipher: CredentialCipher, source_id: uuid.UUID
+) -> RevealedSecret | None:
+    """Nouveau secret dans la transaction de l'appelant ; None si ce n'est pas une source
+    webhook ACTIVE de l'organisation de la session."""
+    secret = generate_webhook_secret()
+    # Jamais `select(Source)` : l'API ne peut pas relire les credentials (0008).
+    found = (
+        await session.execute(
+            update(Source)
+            .where(
+                Source.id == source_id,
+                Source.service == Service.WEBHOOK.value,
+                Source.enabled.is_(True),
+            )
+            .values(
+                credentials_encrypted=cipher.encrypt_credentials({"hmac_secret": secret.reveal()})
+            )
+            .returning(Source.id)
+        )
+    ).scalar_one_or_none()
+    return secret if found is not None else None
 
 
 async def rotate_webhook_secret(
@@ -312,18 +357,10 @@ async def rotate_webhook_secret(
     source_id: uuid.UUID,
 ) -> RevealedSecret:
     """Remplace le secret. L'ancien est refusé dès la fin de la transaction."""
-    secret = generate_webhook_secret()
     async with tenant_session(sessions, organization_id) as session:
-        source = (
-            await session.execute(
-                select(Source)
-                .where(Source.id == source_id, Source.service == Service.WEBHOOK.value)
-                .with_for_update()
-            )
-        ).scalar_one_or_none()
-        if source is None:
+        secret = await replace_webhook_secret(session, cipher, source_id)
+        if secret is None:
             raise LookupError("source webhook introuvable dans cette organisation")
-        source.credentials_encrypted = cipher.encrypt_credentials({"hmac_secret": secret.reveal()})
     return secret
 
 

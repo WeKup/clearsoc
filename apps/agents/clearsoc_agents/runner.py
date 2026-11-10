@@ -35,6 +35,7 @@ from clearsoc_agents.response import ResponseAgent
 from clearsoc_agents.settings import AgentSettings
 from clearsoc_agents.triage import TriageAgent
 from clearsoc_agents.veille import VeilleAgent
+from clearsoc_db.roles import AGENTS_ROLE, require_role
 from clearsoc_db.session import create_engine, create_sessionmaker
 from clearsoc_shared.crypto import CredentialCipher
 
@@ -185,7 +186,10 @@ def build_jobs(settings: AgentSettings) -> tuple[list[Job], list[Closer]]:
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    jobs, closers = build_jobs(AgentSettings.from_env())
+    settings = AgentSettings.from_env()
+    # Jamais les droits de l'API : une URL interchangée arrête le démarrage.
+    await require_role(settings.database_url, AGENTS_ROLE)
+    jobs, closers = build_jobs(settings)
     await Runner(jobs, closers=closers).run()
 
 

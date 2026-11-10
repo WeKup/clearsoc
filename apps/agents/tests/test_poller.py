@@ -131,12 +131,14 @@ def _whats(source_id: uuid.UUID) -> list[str]:
     return [what for sid, what in FakeConnector.calls if sid == source_id]
 
 
-async def test_lists_active_real_sources_of_every_organization(app_sessions: Sessions) -> None:
-    a = await create_org_with_source(app_sessions, "A")
-    b = await create_org_with_source(app_sessions, "B")
-    demo = await add_source(app_sessions, a.organization_id, is_demo=True)
-    disabled = await add_source(app_sessions, b.organization_id, enabled=False)
-    async with app_sessions() as session, session.begin():
+async def test_lists_active_real_sources_of_every_organization(
+    seed_sessions: Sessions, agent_sessions: Sessions
+) -> None:
+    a = await create_org_with_source(seed_sessions, "A")
+    b = await create_org_with_source(seed_sessions, "B")
+    demo = await add_source(seed_sessions, a.organization_id, is_demo=True)
+    disabled = await add_source(seed_sessions, b.organization_id, enabled=False)
+    async with agent_sessions() as session, session.begin():
         listed = {(s.organization_id, s.source_id) for s in await list_pollable_sources(session)}
     assert (a.organization_id, a.source_id) in listed
     assert (b.organization_id, b.source_id) in listed
@@ -144,10 +146,12 @@ async def test_lists_active_real_sources_of_every_organization(app_sessions: Ses
     assert (disabled.organization_id, disabled.source_id) not in listed
 
 
-async def test_backfill_runs_first_then_poll(app_sessions: Sessions, redis: aioredis.Redis) -> None:
-    source = await create_org_with_source(app_sessions)
+async def test_backfill_runs_first_then_poll(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
+) -> None:
+    source = await create_org_with_source(seed_sessions)
     clock = Clock()
-    poller = make_poller(app_sessions, redis, source, clock=clock)
+    poller = make_poller(agent_sessions, redis, source, clock=clock)
 
     outcomes = await poller.tick()
     assert outcomes[source.source_id] is Outcome.SYNCED
@@ -158,7 +162,7 @@ async def test_backfill_runs_first_then_poll(app_sessions: Sessions, redis: aior
     clock.now += 5 * 60
     await poller.tick()
     assert _whats(source.source_id)[-3:] == ["connect", "poll", "disconnect"]
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         state = (
             await session.execute(select(Source.sync_state).where(Source.id == source.source_id))
         ).scalar_one()
@@ -166,12 +170,12 @@ async def test_backfill_runs_first_then_poll(app_sessions: Sessions, redis: aior
 
 
 async def test_unfinished_backfill_keeps_its_period(
-    app_sessions: Sessions, redis: aioredis.Redis
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
 ) -> None:
     """Une période déjà engagée est reprise telle quelle : sinon le backfill repartirait de zéro."""
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     since = "2026-09-01T00:00:00+00:00"
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         await session.execute(
             update(Source).values(
                 sync_state={"backfill": {"since": since, "cursor": "page-3", "done": False}}
@@ -185,22 +189,29 @@ async def test_unfinished_backfill_keeps_its_period(
             assert cursor == "page-3"
             return Page(records=[], next_cursor=None)
 
-    poller = make_poller(app_sessions, redis, source, connector=Recording)
+    poller = make_poller(agent_sessions, redis, source, connector=Recording)
     poller.utcnow = lambda: datetime.fromisoformat("2026-11-07T00:00:00+00:00")
     await poller.tick()
     assert seen == [datetime.fromisoformat(since)]
 
 
-async def test_one_poll_at_a_time_per_source(app_sessions: Sessions, redis: aioredis.Redis) -> None:
+async def test_one_poll_at_a_time_per_source(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
+) -> None:
     """Deux pollers (deux instances du runner) sur la même source : un seul l'interroge."""
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     FakeConnector.gate = asyncio.Event()
-    first = make_poller(app_sessions, redis, source)
-    second = make_poller(app_sessions, redis, source)
+    first = make_poller(agent_sessions, redis, source)
+    second = make_poller(agent_sessions, redis, source)
 
     running = asyncio.create_task(first.tick())
-    await asyncio.sleep(0.2)  # le premier tient le verrou, bloqué dans fetch_page
     lock_key = f"poller:lock:{source.source_id}"
+    # Le premier prend le verrou puis reste bloqué dans fetch_page. Attente bornée plutôt
+    # qu'un délai fixe : sous la charge de la suite complète, 0,2 s ne suffisait pas toujours.
+    for _ in range(100):
+        if await redis.exists(lock_key):
+            break
+        await asyncio.sleep(0.05)
     assert 0 < await redis.pttl(lock_key) <= 15 * 60 * 1000
     assert (await second.tick())[source.source_id] is Outcome.LOCKED
 
@@ -211,13 +222,13 @@ async def test_one_poll_at_a_time_per_source(app_sessions: Sessions, redis: aior
 
 
 async def test_failing_source_backs_off_exponentially_up_to_the_cap(
-    app_sessions: Sessions, redis: aioredis.Redis
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
 ) -> None:
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     FakeConnector.failing = {source.source_id}
     clock = Clock()
     poller = make_poller(
-        app_sessions, redis, source, clock=clock, base_backoff_seconds=60, max_backoff_seconds=300
+        agent_sessions, redis, source, clock=clock, base_backoff_seconds=60, max_backoff_seconds=300
     )
 
     delays = []
@@ -237,10 +248,10 @@ async def test_failing_source_backs_off_exponentially_up_to_the_cap(
 
 
 async def test_a_failing_source_does_not_block_the_others(
-    app_sessions: Sessions, redis: aioredis.Redis
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
 ) -> None:
-    broken = await create_org_with_source(app_sessions, "A")
-    healthy = await create_org_with_source(app_sessions, "B")
+    broken = await create_org_with_source(seed_sessions, "A")
+    healthy = await create_org_with_source(seed_sessions, "B")
     FakeConnector.failing = {broken.source_id}
 
     class Exploding(FakeConnector):
@@ -248,23 +259,23 @@ async def test_a_failing_source_does_not_block_the_others(
             if self.context.source.source_id == broken.source_id:
                 raise RuntimeError("bug du connecteur")
 
-    outcomes = await make_poller(app_sessions, redis, broken, healthy, connector=Exploding).tick()
+    outcomes = await make_poller(agent_sessions, redis, broken, healthy, connector=Exploding).tick()
     assert outcomes[broken.source_id] is Outcome.FAILED
     assert outcomes[healthy.source_id] is Outcome.SYNCED
 
 
 async def test_push_and_unavailable_sources_are_not_polled(
-    app_sessions: Sessions, redis: aioredis.Redis
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
 ) -> None:
-    pushed = await create_org_with_source(app_sessions, "A")
-    poller = make_poller(app_sessions, redis, pushed, connector=PushConnector)
+    pushed = await create_org_with_source(seed_sessions, "A")
+    poller = make_poller(agent_sessions, redis, pushed, connector=PushConnector)
     assert (await poller.tick())[pushed.source_id] is Outcome.NOT_POLLED
     assert _whats(pushed.source_id) == []
 
-    unavailable = await create_org_with_source(app_sessions, "B")
-    async with tenant_session(app_sessions, unavailable.organization_id) as session:
+    unavailable = await create_org_with_source(seed_sessions, "B")
+    async with tenant_session(seed_sessions, unavailable.organization_id) as session:
         await session.execute(update(Source).values(account="indisponible"))
-    outcomes = await make_poller(app_sessions, redis, unavailable).tick()
+    outcomes = await make_poller(agent_sessions, redis, unavailable).tick()
     assert outcomes[unavailable.source_id] is Outcome.NOT_POLLED
     assert not await redis.exists(f"poller:lock:{unavailable.source_id}")
 
@@ -281,8 +292,8 @@ async def test_lock_is_only_released_by_its_owner(redis: aioredis.Redis) -> None
     assert not await redis.exists(mine.key)
 
 
-async def test_poller_stops_on_request(app_sessions: Sessions, redis: aioredis.Redis) -> None:
-    poller = make_poller(app_sessions, redis, tick_seconds=0.05)
+async def test_poller_stops_on_request(agent_sessions: Sessions, redis: aioredis.Redis) -> None:
+    poller = make_poller(agent_sessions, redis, tick_seconds=0.05)
     stop = asyncio.Event()
     task = asyncio.create_task(poller.run(stop))
     await asyncio.sleep(0.2)

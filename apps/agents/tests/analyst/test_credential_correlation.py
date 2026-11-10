@@ -92,28 +92,36 @@ async def _analyze(
 
 
 async def test_same_key_exposed_then_used_gives_one_critical_incident(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    repo = await create_org_with_source(app_sessions, service="github", name="acme-corp")
-    cloud = await add_source(app_sessions, repo.organization_id, name="prod-eu-west-3")
-    await _analyze(triage, analyst, app_sessions, redis, [(repo, exposed()), (cloud, used())])
+    repo = await create_org_with_source(seed_sessions, service="github", name="acme-corp")
+    cloud = await add_source(seed_sessions, repo.organization_id, name="prod-eu-west-3")
+    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used())])
 
-    [incident] = await incidents_of(app_sessions, repo.organization_id)
+    [incident] = await incidents_of(agent_sessions, repo.organization_id)
     assert (incident.alert_count, incident.severity) == (2, "critical")
     assert "Sept minutes plus tard, elle a été utilisée" in incident.summary_json["happened"]
 
 
 async def test_the_key_is_stored_as_a_salted_fingerprint_only(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    repo = await create_org_with_source(app_sessions, service="github")
-    cloud = await add_source(app_sessions, repo.organization_id)
-    await _analyze(triage, analyst, app_sessions, redis, [(repo, exposed()), (cloud, used())])
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
+    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used())])
 
-    entities = await rows_of(app_sessions, repo.organization_id, IncidentEntity)
+    entities = await rows_of(agent_sessions, repo.organization_id, IncidentEntity)
     credentials = [e for e in entities if e.kind == "credential"]
     assert len(credentials) == 1  # vue deux fois, une seule entité
-    async with tenant_session(app_sessions, repo.organization_id) as session:
+    async with tenant_session(agent_sessions, repo.organization_id) as session:
         salt = (
             await session.execute(
                 select(Organization.entity_salt).where(Organization.id == repo.organization_id)
@@ -127,18 +135,22 @@ async def test_the_key_is_stored_as_a_salted_fingerprint_only(
 
 
 async def test_the_database_refuses_a_credential_in_clear(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    repo = await create_org_with_source(app_sessions, service="github")
-    await _analyze(triage, analyst, app_sessions, redis, [(repo, exposed())])
-    [incident] = await incidents_of(app_sessions, repo.organization_id)
+    repo = await create_org_with_source(seed_sessions, service="github")
+    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed())])
+    [incident] = await incidents_of(agent_sessions, repo.organization_id)
     in_clear = IncidentEntity(
         organization_id=repo.organization_id,
         incident_id=incident.id,
         kind="credential",
         value=KEY,
     )
-    async with tenant_session(app_sessions, repo.organization_id) as session:
+    async with tenant_session(agent_sessions, repo.organization_id) as session:
         session.add(in_clear)
         with pytest.raises(IntegrityError):
             await session.flush()
@@ -146,13 +158,14 @@ async def test_the_database_refuses_a_credential_in_clear(
 
 
 async def test_salts_differ_so_fingerprints_never_match_across_organizations(
-    app_sessions: Sessions,
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
 ) -> None:
-    a = await create_org_with_source(app_sessions, "A")
-    b = await create_org_with_source(app_sessions, "B")
+    a = await create_org_with_source(seed_sessions, "A")
+    b = await create_org_with_source(seed_sessions, "B")
     salts = []
     for org in (a.organization_id, b.organization_id):
-        async with tenant_session(app_sessions, org) as session:
+        async with tenant_session(agent_sessions, org) as session:
             salts.append(
                 (
                     await session.execute(
@@ -166,46 +179,55 @@ async def test_salts_differ_so_fingerprints_never_match_across_organizations(
 
 
 async def test_same_key_in_two_organizations_never_correlates(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    a = await create_org_with_source(app_sessions, "A", service="github")
-    b = await create_org_with_source(app_sessions, "B")
-    await _analyze(triage, analyst, app_sessions, redis, [(a, exposed()), (b, used())])
-    assert len(await incidents_of(app_sessions, a.organization_id)) == 1
-    assert len(await incidents_of(app_sessions, b.organization_id)) == 1
+    a = await create_org_with_source(seed_sessions, "A", service="github")
+    b = await create_org_with_source(seed_sessions, "B")
+    await _analyze(triage, analyst, agent_sessions, redis, [(a, exposed()), (b, used())])
+    assert len(await incidents_of(agent_sessions, a.organization_id)) == 1
+    assert len(await incidents_of(agent_sessions, b.organization_id)) == 1
 
 
 async def test_without_rls_the_code_still_filters_the_organization(
+    seed_sessions: Sessions,
     admin_sessions: Sessions,
-    app_sessions: Sessions,
+    agent_sessions: Sessions,
     redis: aioredis.Redis,
     triage: TriageAgent,
 ) -> None:
     """Analyst en superuser (pas de RLS) et même sel forcé dans les deux organisations : la
     fusion reste impossible, le filtre explicite d'organisation suffit."""
-    a = await create_org_with_source(app_sessions, "A", service="github")
-    b = await create_org_with_source(app_sessions, "B")
+    a = await create_org_with_source(seed_sessions, "A", service="github")
+    b = await create_org_with_source(seed_sessions, "B")
     async with admin_sessions() as session, session.begin():
         await session.execute(update(Organization).values(entity_salt="sel-commun-" + "0" * 53))
     unguarded = AnalystAgent(admin_sessions, redis)
-    await _analyze(triage, unguarded, app_sessions, redis, [(a, exposed()), (b, used())])
+    await _analyze(triage, unguarded, agent_sessions, redis, [(a, exposed()), (b, used())])
     for org in (a.organization_id, b.organization_id):
-        [incident] = await incidents_of(app_sessions, org)
+        [incident] = await incidents_of(agent_sessions, org)
         assert incident.alert_count == 1
 
 
 async def test_a_resolved_incident_is_never_joined(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    repo = await create_org_with_source(app_sessions, service="github")
-    cloud = await add_source(app_sessions, repo.organization_id)
-    first = await make_alert(triage, app_sessions, redis, repo, exposed())
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
+    first = await make_alert(triage, agent_sessions, redis, repo, exposed())
     await analyst.process(_d(first))
-    async with tenant_session(app_sessions, repo.organization_id) as session:
+    async with tenant_session(seed_sessions, repo.organization_id) as session:
         await session.execute(update(Incident).values(status="resolved"))
-    second = await make_alert(triage, app_sessions, redis, cloud, used())
+    second = await make_alert(triage, agent_sessions, redis, cloud, used())
     await analyst.process(_d(second, 2))
-    assert len(await incidents_of(app_sessions, repo.organization_id)) == 2
+    assert len(await incidents_of(agent_sessions, repo.organization_id)) == 2
 
 
 @pytest.mark.parametrize(
@@ -214,37 +236,44 @@ async def test_a_resolved_incident_is_never_joined(
     ids=["15-min-pile", "15-min-et-1-s"],
 )
 async def test_window_bounds(
-    app_sessions: Sessions,
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
     redis: aioredis.Redis,
     triage: TriageAgent,
     analyst: AnalystAgent,
     gap: timedelta,
     same_incident: bool,
 ) -> None:
-    repo = await create_org_with_source(app_sessions, service="github")
-    cloud = await add_source(app_sessions, repo.organization_id)
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
     await _analyze(
-        triage, analyst, app_sessions, redis, [(repo, exposed()), (cloud, used(at=T0 + gap))]
+        triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used(at=T0 + gap))]
     )
-    count = len(await incidents_of(app_sessions, repo.organization_id))
+    count = len(await incidents_of(agent_sessions, repo.organization_id))
     assert count == (1 if same_incident else 2)
 
 
 async def test_another_key_does_not_correlate(
-    app_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent, analyst: AnalystAgent
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
 ) -> None:
-    repo = await create_org_with_source(app_sessions, service="github")
-    cloud = await add_source(app_sessions, repo.organization_id)
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
     other = "AKIAI44QH8DHBEXAMPLE"
     await _analyze(
-        triage, analyst, app_sessions, redis, [(repo, exposed()), (cloud, used(key=other))]
+        triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used(key=other))]
     )
-    assert len(await incidents_of(app_sessions, repo.organization_id)) == 2
+    assert len(await incidents_of(agent_sessions, repo.organization_id)) == 2
 
 
-async def test_application_role_cannot_change_the_salt(app_sessions: Sessions) -> None:
+async def test_application_role_cannot_change_the_salt(
+    seed_sessions: Sessions, agent_sessions: Sessions
+) -> None:
     """Le sel n'est modifiable par aucune route : le rôle applicatif n'a pas ce droit."""
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     with pytest.raises(Exception, match="permission denied"):
-        async with tenant_session(app_sessions, source.organization_id) as session:
+        async with tenant_session(agent_sessions, source.organization_id) as session:
             await session.execute(text("UPDATE organizations SET entity_salt = 'x'"))

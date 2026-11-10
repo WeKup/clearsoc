@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clearsoc_db.models import Organization, Source
 from clearsoc_db.repositories.sources import find_webhook_source
-from clearsoc_db.roles import APP_ROLE, INGEST_ROLE
+from clearsoc_db.roles import API_ROLE, INGEST_ROLE
 from clearsoc_db.tenancy import tenant_session
 
 pytestmark = pytest.mark.docker
@@ -38,12 +38,14 @@ async def _lookup(sessions: Sessions, source_id: uuid.UUID) -> object:
         return await find_webhook_source(session, source_id)
 
 
-async def test_finds_an_active_webhook_source_without_any_context(app_sessions: Sessions) -> None:
-    source = await _source(app_sessions)
-    async with app_sessions() as session, session.begin():
+async def test_finds_an_active_webhook_source_without_any_context(
+    seed_sessions: Sessions, api_sessions: Sessions
+) -> None:
+    source = await _source(seed_sessions)
+    async with api_sessions() as session, session.begin():
         found = await find_webhook_source(session, source.id)
         # La table reste invisible en lecture directe dans la même session.
-        assert (await session.execute(select(Source))).first() is None
+        assert (await session.execute(select(Source.id))).first() is None
     assert found is not None
     assert found.organization_id == source.organization_id
     assert found.credentials_encrypted == b"chiffre"
@@ -60,14 +62,14 @@ async def test_finds_an_active_webhook_source_without_any_context(app_sessions: 
     ],
 )
 async def test_other_sources_are_invisible(
-    app_sessions: Sessions, values: dict[str, object]
+    seed_sessions: Sessions, api_sessions: Sessions, values: dict[str, object]
 ) -> None:
-    source = await _source(app_sessions, **values)  # type: ignore[arg-type]
-    assert await _lookup(app_sessions, source.id) is None
+    source = await _source(seed_sessions, **values)  # type: ignore[arg-type]
+    assert await _lookup(api_sessions, source.id) is None
 
 
-async def test_unknown_id_gives_nothing(app_sessions: Sessions) -> None:
-    assert await _lookup(app_sessions, uuid.uuid4()) is None
+async def test_unknown_id_gives_nothing(api_sessions: Sessions) -> None:
+    assert await _lookup(api_sessions, uuid.uuid4()) is None
 
 
 async def test_lookup_function_is_hardened(admin: asyncpg.Connection) -> None:
@@ -78,7 +80,7 @@ async def test_lookup_function_is_hardened(admin: asyncpg.Connection) -> None:
                has_function_privilege($1, p.oid, 'EXECUTE') AS app_exec
         FROM pg_proc p WHERE p.proname = 'webhook_find_source'
         """,
-        APP_ROLE,
+        API_ROLE,
     )
     assert fn["prosecdef"] is True
     assert fn["proconfig"] == ["search_path=pg_catalog, pg_temp"]

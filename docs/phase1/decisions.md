@@ -406,7 +406,7 @@ Il manque un élément : pas d'attaque, sans erreur. Une ligne fausse sur la car
 
 **Poller** (`poller.py`)
 - **Liste des sources** : `poller_list_sources()`, fonction SECURITY DEFINER sur le modèle de `webhook_find_source` (migration 0006). Elle renvoie uniquement `(organisation, source)` des sources actives et réelles de toutes les organisations. Son propriétaire, `clearsoc_poller`, ne se connecte jamais et ne lit que 4 colonnes (`id`, `organization_id`, `enabled`, `is_demo`). Testé comme les autres fonctions : propriétaire, `search_path`, EXECUTE retiré à PUBLIC, colonnes, droits.
-  - **Limite** : le rôle applicatif, donc aussi l'API, peut obtenir les identifiants de toutes les sources de tous les clients. Ce sont des UUID aléatoires, sans nom ni secret. Un webhook exige en plus la signature HMAC. Séparer le rôle des agents de celui de l'API supprimerait cette exposition : à trancher en 3.6.
+  - **Limite (fermée en 2.8, partie A : rôles séparés, voir plus bas)** : le rôle applicatif, donc aussi l'API, peut obtenir les identifiants de toutes les sources de tous les clients. Ce sont des UUID aléatoires, sans nom ni secret. Un webhook exige en plus la signature HMAC. Séparer le rôle des agents de celui de l'API supprimerait cette exposition : à trancher en 3.6.
 - **Verrou par source** dans Redis (`SET NX PX`, 15 min, jeton aléatoire, libération par compare-et-supprime) : deux pollers, dans ce processus ou un autre, n'interrogent jamais la même source en même temps. Le verrou est libéré même en cas d'échec, et seul son propriétaire peut le libérer (testé).
 - **Backfill d'abord**, tant qu'il n'est pas terminé, puis poll à chaque `POLL_INTERVAL` du connecteur. La période d'un backfill déjà engagé est reprise telle quelle, sinon il repartirait de zéro à chaque tour (testé).
 - **Backoff exponentiel par source** : 1 min, 2, 4… jusqu'à 1 h, avec gigue, et remise à zéro au premier succès. Testé : 60, 120, 240, 300, 300 s avec un plafond de 300 s. Une source en échec ne bloque jamais les autres. Une source en push ou dont le connecteur n'est pas disponible est réexaminée au bout d'une heure.
@@ -517,3 +517,94 @@ Le tableau « ce que lisent les templates » est dans `docs/connector-template.m
 - Une ressource exposée **et** attaquée reste au niveau Attention : à rediscuter avec les règles de Phase 2.
 - Une faille du catalogue KEV reste au niveau Attention : idem.
 - Backlog « Vulnérabilités qui comptent » : croiser les CVE d'une ressource avec les incidents sur cette même ressource (bastion-prod-01 : CVE-2024-6387 et brute force réussi dans `night`).
+
+## Étape 2.8 — Partie A : rôles séparés et authentification (2026-11-09)
+
+### A1 — Un rôle par processus (migration `0008_role_split`)
+
+**Limite « exposition du poller » fermée.** `clearsoc_app` (commun à l'API et aux agents) est remplacé par deux rôles de connexion :
+
+- `clearsoc_api` : n'a **pas** EXECUTE sur `poller_list_sources()`. Il garde `auth_find_user`, `webhook_find_source` et (0009) `auth_refresh_lookup` ;
+- `clearsoc_agents` : `poller_list_sources()` seulement, ni `auth_find_user` ni `webhook_find_source`.
+
+Les deux sont NOSUPERUSER, NOBYPASSRLS, sans appartenance à un autre rôle et propriétaires d'aucune table. Les politiques `tenant_isolation` visent les deux, celles de `users` l'API seule. `clearsoc_app` perd tous ses droits et son LOGIN ; il n'est pas supprimé, car un rôle appartient au serveur et non à la base.
+
+**Droits revus table par table** (liste exacte figée par `packages/db/tests/test_roles.py` : ajouter un droit fait échouer la suite) :
+
+| Table | API | Agents |
+|---|---|---|
+| organizations | SELECT (id, name, created_at), INSERT (id, name) | SELECT (id, next_incident_number, entity_salt), UPDATE (next_incident_number) |
+| users | SELECT, INSERT, UPDATE (name, hashed_password, avatar_url, timezone) | — |
+| memberships, invitations | SELECT, INSERT | — |
+| notification_preferences | SELECT, INSERT, UPDATE (3 booléens) | — |
+| sources | SELECT **sans** `credentials_encrypted`, INSERT (colonnes de création), UPDATE (status, error, credentials_encrypted) | SELECT, UPDATE (status, error, last_sync_at, sync_state) |
+| raw_events | INSERT seulement (webhook : écrit, ne relit jamais) | SELECT, INSERT |
+| alerts | SELECT | SELECT, INSERT, UPDATE (event_count, last_occurred_at) |
+| incidents | SELECT, UPDATE (**status** seulement) | SELECT, INSERT, UPDATE (tout **sauf** status) |
+| incident_alerts, incident_timeline, incident_entities, attacks | SELECT | SELECT, INSERT |
+| incident_playbook_progress | SELECT, INSERT, DELETE | — |
+| incident_activity | SELECT, INSERT | SELECT, INSERT |
+| refresh_tokens (0009) | SELECT, INSERT, UPDATE (used_at, revoked_at) | — |
+| auth_events (0009) | INSERT seulement | — |
+
+Deux propriétés tombent de la table : **un agent ne peut pas changer le statut d'un incident** (décision humaine), et **l'API ne peut pas relire les credentials d'une source**.
+
+**Conséquences dans le code**
+- `create_webhook_source` et `rotate_webhook_secret` écrivent avec des colonnes explicites, sans `select(Source)` (qui lirait les credentials).
+- `RawEvent` et `AuthEvent` n'utilisent pas `RETURNING` après l'INSERT, que l'API n'a pas le droit de lire (`eager_defaults=False`, identifiant tiré par l'application).
+- Démarrage : l'API et les agents vérifient qu'ils sont connectés avec **leur** rôle (`clearsoc_db.roles.require_role`). Une URL interchangée arrête le démarrage, et le message ne contient pas l'URL.
+
+**Variables** : `DB_APP_PASSWORD` et `DATABASE_URL` sont remplacées par `DB_API_PASSWORD`, `DB_AGENTS_PASSWORD`, `DATABASE_API_URL` (API seulement) et `DATABASE_AGENTS_URL` (agents et `clearsoc_queue.replay`). `DATABASE_MAINTENANCE_URL` reste réservée aux agents. En 3.6, chaque conteneur ne reçoit que la sienne.
+
+**Tests** : les fixtures `api_sessions` et `agent_sessions` utilisent les vrais rôles. `seed_sessions` (superuser) sert **uniquement à préparer** les données : aucun rôle ne peut plus, seul, créer tout ce qu'un test met en place. Ce qui est vérifié passe toujours par un rôle réel. Les tests d'isolation de `packages/db` sont joués **deux fois** (API, agents), avec les tables modifiables et lisibles propres à chaque rôle. Ont été réaffectées à `seed_sessions` les préparations qui simulaient une action humaine avec le rôle des agents (incident résolu, alerte supprimée, source modifiée) : c'est exactement ce que la base refuse désormais.
+
+**Preuve « tests d'abord »** : `test_roles.py` lancé avant la migration donnait 30 erreurs (`role "clearsoc_api" does not exist`). Après la migration : 30/30.
+
+**Test rendu robuste** : `test_poller.py::test_one_poll_at_a_time_per_source` attendait 0,2 s fixe que le verrou soit pris, et il a échoué une fois sous la charge de la suite complète. Il attend maintenant le verrou (5 s maximum), sans rien changer à ce qu'il vérifie.
+
+### A2 — Tests écrits avant l'implémentation
+
+- `apps/api/tests/security/test_auth.py` (58 tests) et `test_auth_timing.py` (marqueur `timing`).
+- `apps/api/tests/isolation/test_idor.py` : les cas sont confrontés à la **liste réelle des routes** de l'application. Une route sans cas d'isolation fait échouer `test_every_route_has_an_isolation_case`, et une route de la spec absente aussi. Chaque cas « route avec identifiant » vérifie d'abord un témoin (la même route sur la ressource de A répond), puis qu'avec l'identifiant de B la réponse est un 404 **identique octet pour octet** à celui d'un identifiant inexistant ou mal formé. L'état de B est comparé avant et après. Les listes ne doivent contenir aucune chaîne propre à B. `/search` est aussi testé avec des chaînes d'injection, et `/stream` est couvert par la partie C.
+- `world.py` : deux organisations complètes. B a des numéros d'incident que A n'a pas (D-5 : les numéros sont propres à chaque organisation, donc `inc-1000` existe chez les deux).
+- **Rouge constaté** avant l'implémentation : 51 échecs, 26 erreurs, 7 succès (les tests de validation des réglages, dont l'interface existait déjà). Après A3 : l'authentification passe entièrement. L'IDOR reste rouge (27 échecs : routes absentes, réponse 404 au témoin) jusqu'à la partie B, sauf `GET /me`, déjà en place.
+
+### A3 — Authentification
+
+- **Mots de passe** : argon2id, m = 19 MiB, t = 2, p = 1 (minimum OWASP), sel de 16 octets. Longueur de 12 à 128 **caractères** à l'inscription et au changement, sans troncature (argon2 n'a pas la limite de 72 octets de bcrypt). À la connexion, on vérifie jusqu'à 1 024 caractères. Un hachage aux paramètres dépassés est refait à la connexion.
+- **Anti-énumération** : e-mail inconnu et mauvais mot de passe donnent un 401 `invalid_credentials` identique (statut, corps, en-têtes), après **une** vérification argon2id dans les deux cas (hachage factice calculé au démarrage). C'est vérifié de façon déterministe (espion) et mesuré : médianes de 47,5 ms contre 44,7 ms, soit 6 % d'écart.
+- **Écart à la spec** : `register` répond **202 `{"status":"accepted"}` que l'e-mail soit libre ou déjà pris**. Il ne connecte pas l'utilisateur : le front enchaîne avec `login`. Sinon l'inscription révélerait quels comptes existent. Elle crée en une transaction l'utilisateur, l'organisation (« Équipe de … » par défaut), l'appartenance `owner` et les préférences.
+- **Jetons** : access JWT HS256, 15 min, algorithme fixé à la vérification (ni `none`, ni confusion d'algorithme). Claims exigées : `sub`, `org`, `sid`, `iat`, `exp`, `iss`, `aud`, `jti`. L'expiration est vérifiée sur l'horloge de l'application. À **chaque** requête, on vérifie aussi que la session n'est pas révoquée (Redis) et que l'utilisateur est **encore membre** de l'organisation du jeton. Un jeton bien signé pour une autre organisation donne donc 401.
+- **Refresh** : 256 bits aléatoires, seul le SHA-256 est stocké (`refresh_tokens`, RLS sur l'utilisateur courant). Rotation à chaque usage, 7 jours par jeton, 30 jours au plus par famille. Un jeton déjà consommé qui revient, y compris par deux requêtes **simultanées**, révoque toute la famille. Les access tokens en cours de la famille sont coupés aussitôt (`sid` noté dans Redis pendant leur durée de vie restante). L'événement est journalisé.
+- **Cookies** : `__Host-clearsoc_access` (HttpOnly, Secure, Lax, `/`, 900 s), `__Secure-clearsoc_refresh` (HttpOnly, Secure, Strict, `/api/v1/auth/refresh`), `__Host-clearsoc_csrf` (lisible par le front, Secure, Strict, `/`). Aucun `Domain`.
+- **Développement local** : le défaut reste `AUTH_COOKIE_MODE=secure`. Chrome et Firefox acceptent les cookies `Secure` et préfixés sur `http://localhost`, ce qui suffit au développement. `insecure-dev` (sans `Secure` ni préfixe, pour Safari ou un client sans contexte sécurisé) est **refusé au démarrage** si `APP_ORIGIN` n'est pas sur `localhost` ou `127.0.0.1`.
+- **CSRF** : double soumission **signée et liée à la session**. Le jeton vaut HMAC(clé dérivée, `sid`), et l'en-tête `X-CSRF-Token`, le cookie et le jeton attendu pour **cette** session doivent être égaux. Il est exigé sur logout, refresh, password et toute mutation authentifiée. Le jeton d'une autre session est refusé (403 `csrf`). Register et login n'ont pas de session : ils reposent sur Origin obligatoire, JSON obligatoire (un formulaire `text/plain` ou urlencoded donne 422, testé) et SameSite.
+- **Origin** : toute méthode autre que GET, HEAD et OPTIONS sous `/api/v1` exige `Origin` = `APP_ORIGIN` exactement. Absent, `null` ou un suffixe piégé donnent 403 `origin`. Seule exception : le webhook (serveur à serveur, HMAC).
+- **CORS** : une seule origine, avec credentials, méthodes GET, POST et PUT, en-têtes Content-Type, X-CSRF-Token et Last-Event-ID. Jamais de joker, et un `APP_ORIGIN` qui contient `*`, un chemin ou des identifiants est refusé au démarrage.
+- **Verrouillage progressif** (Redis, horloge de l'application) :
+  - compté sur l'**empreinte HMAC de l'e-mail saisi**, qu'il existe ou non, et sur l'IP ;
+  - seuils : 5 échecs par e-mail, 20 par IP, dans une fenêtre de 15 min ;
+  - au seuil, verrou de 60 s, doublé à chaque nouvel échec, plafonné à 15 min ;
+  - pendant un verrou, réponse 429 `too_many_attempts` avec `Retry-After`, sans vérifier le mot de passe et sans compter la tentative ;
+  - un e-mail inconnu se verrouille exactement comme un vrai compte (testé) ;
+  - une connexion réussie remet à zéro le compteur de l'e-mail.
+- **Débit** : 30 requêtes par minute et par IP sur `/auth/*`, en plus du verrouillage.
+- **Déconnexion** : `POST /auth/logout` révoque la session courante, `{"allSessions": true}` les révoque toutes (y compris les access en cours). Les cookies sont effacés.
+- **Changement de mot de passe** : `POST /auth/password` (`currentPassword`, `newPassword`). Il révoque **tous** les refresh tokens et ouvre une session neuve pour l'appareil qui l'a demandé. Un mauvais mot de passe actuel donne un 401 uniforme et compte dans le verrouillage de l'e-mail.
+- **Réponses** : `Cache-Control: no-store` sur toute l'API (middleware), plus `nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` et `CSP default-src 'none'; frame-ancestors 'none'`. Format d'erreur unique `{"error": "<code>"}`. Une erreur 422 ne cite que les champs du schéma (une clé inconnue devient `<inconnu>`), et un 500 ne révèle rien.
+- **Journal d'authentification** (`auth_events`, migration 0009) :
+  - l'API ne peut qu'y ajouter des lignes (pas de SELECT, d'UPDATE ni de DELETE, testé) ;
+  - événements : `registered`, `login_succeeded`, `login_locked` (verrou posé, portée e-mail ou IP), `logout`, `logout_all`, `refresh_reuse_detected`, `password_changed` ;
+  - écrits par une seule fonction (`services/auth_journal.py`), avec une liste blanche de clés de métadonnées ;
+  - jamais de secret : l'e-mail saisi n'y figure qu'en empreinte tronquée (testé : ni mot de passe, ni jeton, ni cookie, ni e-mail).
+- **Appartenances** : politique `memberships_self` (0009). L'utilisateur voit ses propres appartenances sans organisation fixée, ce qui sert au choix de l'organisation au login et au refresh (la plus ancienne en Phase 1). La vérification d'appartenance par requête filtre donc explicitement **aussi** sur l'organisation du jeton.
+- **Écart** : deux routes ajoutées à la liste de la spec, exigées par la consigne de 2.8 : `POST /auth/password` et l'option `allSessions` de `logout`. `GET /me` est implémenté dès la partie A, pour tester l'access token.
+
+### Limites restantes après la partie A
+
+- ~~**IP derrière le proxy Next**~~ : **fermée en partie B** par `TRUSTED_PROXY_HOPS` (voir ci-dessous). Reste à le régler à 1 dans le déploiement (3.6).
+- **Deux onglets qui rafraîchissent en même temps** : le second est vu comme une réutilisation, et la session tombe. C'est voulu (on ne peut pas distinguer ce cas d'un vol). Le front (3.5) devra sérialiser le refresh.
+- **Inscription** : un e-mail déjà pris fait le même hachage, mais pas les 4 INSERT. L'écart est de quelques millisecondes, face aux ~45 ms d'argon2id, et l'inscription est limitée en débit.
+- **Changement de mot de passe** : avec une session volée, on peut verrouiller la connexion du titulaire par 5 échecs. C'est borné à 15 min, et c'est le prix du comptage par e-mail.
+- **`auth_events` sans chaînage** : append-only pour l'API, mais pas chaîné comme `incident_activity` (phase 2 si besoin de preuve).
+- ~~**Accepter une invitation**~~ : **les invitations sortent de la Phase 1** (décision de Maxime, partie B). La page équipe est en lecture seule.

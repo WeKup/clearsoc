@@ -37,64 +37,68 @@ TEMPLATE_INJECTIONS = [
 
 @pytest.mark.parametrize("payload", TEMPLATE_INJECTIONS)
 async def test_template_syntax_in_a_log_is_stored_verbatim(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
     payload: str,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     ev = secret_finding(message=f"commit {payload}", finding={"title": payload})
-    await ingest_event(app_sessions, redis, source, ev)
+    await ingest_event(agent_sessions, redis, source, ev)
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.title == payload
     assert alert.description == f"commit {payload}"
     assert alert.rule_ids == ["R-SECRET-EXPOSED"]  # seule la règle qui a déclenché
 
 
 async def test_long_values_are_truncated_with_an_ellipsis(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     ev = secret_finding(message="m" * 2_000, finding={"title": "t" * 256})
-    await ingest_event(app_sessions, redis, source, ev)
+    await ingest_event(agent_sessions, redis, source, ev)
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert len(alert.title) == TITLE_MAX
     assert alert.title.endswith(ELLIPSIS)
     assert len(alert.description) <= DESCRIPTION_MAX
 
 
 async def test_invisible_and_bidi_characters_are_removed(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     # « facture<RLO>fdp.exe » s'afficherait « factureexe.pdf ».
     rlo, zwsp, lri = chr(0x202E), chr(0x200B), chr(0x2066)
     ev = secret_finding(finding={"title": f"facture{rlo}fdp.exe{zwsp}{lri}x"})
-    await ingest_event(app_sessions, redis, source, ev)
+    await ingest_event(agent_sessions, redis, source, ev)
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.title == "facture fdp.exe x"
 
 
 async def test_log_values_never_reach_the_logs(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     marker = "VALEUR-HOSTILE-7f3a"
-    await ingest_event(app_sessions, redis, source, secret_finding(message=marker))
+    await ingest_event(agent_sessions, redis, source, secret_finding(message=marker))
     await run_triage()
     assert marker not in caplog.text
 

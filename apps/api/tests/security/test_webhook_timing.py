@@ -30,11 +30,11 @@ MAX_GAP_MS = 0.3
 async def test_rejections_take_comparable_time(
     client: httpx.AsyncClient,
     make_source: SourceFactory,
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     known = await make_source()
     disabled = await make_source()
-    await set_source_enabled(app_sessions, disabled.organization_id, disabled.source_id, False)
+    await set_source_enabled(seed_sessions, disabled.organization_id, disabled.source_id, False)
 
     cases = {
         "source inconnue": f"/api/v1/ingest/webhook/{uuid.uuid4()}",

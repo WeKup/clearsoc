@@ -60,13 +60,16 @@ async def _success_alert(
 
 
 async def test_positive_success_after_the_threshold_is_critical(
-    app_sessions: Sessions, redis: aioredis.Redis, run_triage: TriageRunner
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await _failures(app_sessions, redis, source, 11)
-    severities = await _success_alert(app_sessions, redis, run_triage, source, at=T0 + 20 * s)
+    source = await create_org_with_source(seed_sessions)
+    await _failures(agent_sessions, redis, source, 11)
+    severities = await _success_alert(agent_sessions, redis, run_triage, source, at=T0 + 20 * s)
     assert severities == ["critical"]
-    alerts = await alerts_of(app_sessions, source.organization_id)
+    alerts = await alerts_of(agent_sessions, source.organization_id)
     assert sorted(tuple(a.rule_ids) for a in alerts) == [
         ("R-BRUTEFORCE",),
         ("R-BRUTEFORCE-SUCCESS",),
@@ -74,11 +77,16 @@ async def test_positive_success_after_the_threshold_is_critical(
 
 
 async def test_negative_ten_failures_are_not_enough(
-    app_sessions: Sessions, redis: aioredis.Redis, run_triage: TriageRunner
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await _failures(app_sessions, redis, source, 10)
-    assert await _success_alert(app_sessions, redis, run_triage, source, at=T0 + 20 * s) == ["info"]
+    source = await create_org_with_source(seed_sessions)
+    await _failures(agent_sessions, redis, source, 10)
+    assert await _success_alert(agent_sessions, redis, run_triage, source, at=T0 + 20 * s) == [
+        "info"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -87,39 +95,50 @@ async def test_negative_ten_failures_are_not_enough(
     ids=["5-min-pile", "5-min-et-1-ms"],
 )
 async def test_limit_the_window_is_five_minutes_inclusive(
-    app_sessions: Sessions,
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
     redis: aioredis.Redis,
     run_triage: TriageRunner,
     after_last_failure: timedelta,
     expected: str,
 ) -> None:
     """Les 11 échecs ont lieu au même instant : la connexion les voit tous, ou aucun."""
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     for i in range(11):
         await ingest_event(
-            app_sessions, redis, source, auth_failure(at=T0, original_id=f"same-time-{i}")
+            agent_sessions, redis, source, auth_failure(at=T0, original_id=f"same-time-{i}")
         )
     severities = await _success_alert(
-        app_sessions, redis, run_triage, source, at=T0 + after_last_failure
+        agent_sessions, redis, run_triage, source, at=T0 + after_last_failure
     )
     assert severities == [expected]
 
 
 async def test_failures_in_another_organization_do_not_count(
-    app_sessions: Sessions, redis: aioredis.Redis, run_triage: TriageRunner
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    run_triage: TriageRunner,
 ) -> None:
-    attacked = await create_org_with_source(app_sessions, "A")
-    other = await create_org_with_source(app_sessions, "B")
-    await _failures(app_sessions, redis, attacked, 30)
-    assert await _success_alert(app_sessions, redis, run_triage, other, at=T0 + 40 * s) == ["info"]
+    attacked = await create_org_with_source(seed_sessions, "A")
+    other = await create_org_with_source(seed_sessions, "B")
+    await _failures(agent_sessions, redis, attacked, 30)
+    assert await _success_alert(agent_sessions, redis, run_triage, other, at=T0 + 40 * s) == [
+        "info"
+    ]
 
 
 async def test_failures_from_another_ip_do_not_count(
-    app_sessions: Sessions, redis: aioredis.Redis, run_triage: TriageRunner
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await _failures(app_sessions, redis, source, 30, ip="198.51.100.200")
-    assert await _success_alert(app_sessions, redis, run_triage, source, at=T0 + 40 * s) == ["info"]
+    source = await create_org_with_source(seed_sessions)
+    await _failures(agent_sessions, redis, source, 30, ip="198.51.100.200")
+    assert await _success_alert(agent_sessions, redis, run_triage, source, at=T0 + 40 * s) == [
+        "info"
+    ]
 
 
 async def test_a_success_reads_the_counter_without_feeding_it(redis: aioredis.Redis) -> None:

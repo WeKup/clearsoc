@@ -71,43 +71,48 @@ def test_without_resource_the_original_id_separates_two_findings() -> None:
 
 
 async def test_duplicates_within_five_minutes_give_one_alert_published_once(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     for n in range(3):
-        await ingest_event(app_sessions, redis, source, _scan(time=T0 + n * minute))
+        await ingest_event(agent_sessions, redis, source, _scan(time=T0 + n * minute))
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert [m.alert_id for m in await classified_messages(redis)] == [alert.id]
 
 
 async def test_same_fact_from_two_sources_gives_two_alerts(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
     """Deux sources ne partagent pas une alerte : c'est l'Analyst qui les réunit en incident."""
-    source = await create_org_with_source(app_sessions)
-    other = await add_source(app_sessions, source.organization_id, service="github")
-    await ingest_event(app_sessions, redis, source, _scan())
-    await ingest_event(app_sessions, redis, other, _scan())
+    source = await create_org_with_source(seed_sessions)
+    other = await add_source(seed_sessions, source.organization_id, service="github")
+    await ingest_event(agent_sessions, redis, source, _scan())
+    await ingest_event(agent_sessions, redis, other, _scan())
     await run_triage()
 
-    assert len(await alerts_of(app_sessions, source.organization_id)) == 2
+    assert len(await alerts_of(agent_sessions, source.organization_id)) == 2
 
 
 async def test_concurrent_duplicates_give_one_alert(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     triage: TriageAgent,
 ) -> None:
     """Deux consumers traitent en même temps deux doublons : la contrainte d'unicité tranche."""
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     raw_ids = [
-        await ingest_event(app_sessions, redis, source, _scan(time=T0 + n * timedelta(seconds=10)))
+        await ingest_event(
+            agent_sessions, redis, source, _scan(time=T0 + n * timedelta(seconds=10))
+        )
         for n in range(8)
     ]
     deliveries = [
@@ -116,7 +121,7 @@ async def test_concurrent_duplicates_give_one_alert(
     ]
     await asyncio.gather(*(triage.process(d) for d in deliveries))
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     published = await classified_messages(redis)
     assert [m.alert_id for m in published] == [alert.id]
     assert alert.raw_event_id in raw_ids

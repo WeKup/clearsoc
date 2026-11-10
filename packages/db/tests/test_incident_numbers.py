@@ -21,30 +21,36 @@ async def _allocate(sessions: Sessions, org_id: uuid.UUID) -> int:
         return await allocate_incident_number(session)
 
 
-async def test_each_organization_starts_at_1000(app_sessions: Sessions) -> None:
-    a = await create_org(app_sessions, "num-a")
-    b = await create_org(app_sessions, "num-b")
-    assert await _allocate(app_sessions, a) == FIRST_INCIDENT_NUMBER
-    assert await _allocate(app_sessions, b) == FIRST_INCIDENT_NUMBER
-    assert await _allocate(app_sessions, a) == FIRST_INCIDENT_NUMBER + 1
+async def test_each_organization_starts_at_1000(
+    seed_sessions: Sessions, agent_sessions: Sessions
+) -> None:
+    a = await create_org(seed_sessions, "num-a")
+    b = await create_org(seed_sessions, "num-b")
+    assert await _allocate(agent_sessions, a) == FIRST_INCIDENT_NUMBER
+    assert await _allocate(agent_sessions, b) == FIRST_INCIDENT_NUMBER
+    assert await _allocate(agent_sessions, a) == FIRST_INCIDENT_NUMBER + 1
 
 
-async def test_concurrent_allocations_are_unique_and_contiguous(app_sessions: Sessions) -> None:
-    org = await create_org(app_sessions, "num-concurrent")
+async def test_concurrent_allocations_are_unique_and_contiguous(
+    seed_sessions: Sessions, agent_sessions: Sessions
+) -> None:
+    org = await create_org(seed_sessions, "num-concurrent")
     count = 30
-    numbers = await asyncio.gather(*(_allocate(app_sessions, org) for _ in range(count)))
+    numbers = await asyncio.gather(*(_allocate(agent_sessions, org) for _ in range(count)))
     assert sorted(numbers) == list(range(FIRST_INCIDENT_NUMBER, FIRST_INCIDENT_NUMBER + count))
 
 
-async def test_without_organization_no_number_is_allocated(app_sessions: Sessions) -> None:
-    async with app_sessions() as session, session.begin():
+async def test_without_organization_no_number_is_allocated(agent_sessions: Sessions) -> None:
+    async with agent_sessions() as session, session.begin():
         with pytest.raises(LookupError):
             await allocate_incident_number(session)
 
 
-async def test_public_id_is_derived_from_the_number(app_sessions: Sessions) -> None:
-    org: OrgGraph = await seed_org(app_sessions, "num-public")
-    async with tenant_session(app_sessions, org.org_id) as session:
+async def test_public_id_is_derived_from_the_number(
+    seed_sessions: Sessions, agent_sessions: Sessions
+) -> None:
+    org: OrgGraph = await seed_org(seed_sessions, "num-public")
+    async with tenant_session(agent_sessions, org.org_id) as session:
         number = await allocate_incident_number(session)
         incident = Incident(
             organization_id=org.org_id,

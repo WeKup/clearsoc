@@ -31,8 +31,9 @@ pytestmark = pytest.mark.docker
     "name", ["night", "quiet", "ssh-bruteforce", "exposed-key", "mass-download", "cve-critical"]
 )
 async def test_pipeline_gives_the_previewed_texts(
+    seed_sessions: async_sessionmaker[AsyncSession],
     name: str,
-    app_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
     run_analyst: AnalystRunner,
@@ -41,12 +42,12 @@ async def test_pipeline_gives_the_previewed_texts(
 
     scenario = load_scenario(name)
     org = uuid.uuid4()
-    async with tenant_session(app_sessions, org) as session:
+    async with tenant_session(seed_sessions, org) as session:
         session.add(Organization(id=org, name="Org démo"))
         await session.flush()
     sources = {
         key: await add_source(
-            app_sessions,
+            seed_sessions,
             org,
             service=s.service,
             name=s.name,
@@ -56,12 +57,12 @@ async def test_pipeline_gives_the_previewed_texts(
         for key, s in scenario.sources.items()
     }
     for item in scenario.events:
-        await ingest_event(app_sessions, redis, sources[item.source.key], item.event)
+        await ingest_event(agent_sessions, redis, sources[item.source.key], item.event)
     await run_triage()
     await run_analyst()
 
-    stored = await incidents_of(app_sessions, org)
-    timeline = {t.title for t in await rows_of(app_sessions, org, IncidentTimelineEvent)}
+    stored = await incidents_of(agent_sessions, org)
+    timeline = {t.title for t in await rows_of(agent_sessions, org, IncidentTimelineEvent)}
     assert {e.context.trigger.title for e in replay(scenario)} <= timeline
     expected = replay(scenario)
     assert [i.public_id for i in stored] == [e.public_id for e in expected]

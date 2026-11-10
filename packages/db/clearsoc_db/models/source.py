@@ -61,6 +61,9 @@ class RawEvent(TenantMixin, Base):
     """Événement tel que reçu (`payload`) et normalisé en OCSF (`normalized`). Rétention 7 jours."""
 
     __tablename__ = "raw_events"
+    # Pas de RETURNING des valeurs par défaut après l'INSERT : le webhook (rôle de l'API)
+    # écrit l'événement brut mais n'a pas le droit de le relire (0008).
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - attribut lu par SQLAlchemy
     __table_args__ = (
         UniqueConstraint("organization_id", "id"),
         ForeignKeyConstraint(

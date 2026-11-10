@@ -113,7 +113,7 @@ async def test_a_job_ignoring_the_stop_is_cancelled_after_the_timeout() -> None:
 # --- Assemblage et configuration -------------------------------------------------------
 
 ENV = {
-    "DATABASE_URL": "postgresql://clearsoc_app:x@db:5432/clearsoc",
+    "DATABASE_AGENTS_URL": "postgresql://clearsoc_agents:x@db:5432/clearsoc",
     "REDIS_URL": "redis://:x@redis:6379/0",
     "ENCRYPTION_KEY": Fernet.generate_key().decode(),
 }
@@ -133,7 +133,7 @@ async def test_jobs_launched_by_the_runner() -> None:
 
 
 async def test_without_maintenance_url_the_purge_does_not_run() -> None:
-    """Jamais de repli sur DATABASE_URL : sans URL de maintenance, pas de purge."""
+    """Jamais de repli sur DATABASE_AGENTS_URL : sans URL de maintenance, pas de purge."""
     jobs, closers = build_jobs(AgentSettings.from_env(ENV))
     try:
         assert "maintenance" not in [s.name for s in jobs]
@@ -144,10 +144,10 @@ async def test_without_maintenance_url_the_purge_does_not_run() -> None:
 
 def test_maintenance_url_must_differ_from_the_app_url() -> None:
     with pytest.raises(SettingsError, match="rôle de maintenance"):
-        AgentSettings.from_env({**ENV, "DATABASE_MAINTENANCE_URL": ENV["DATABASE_URL"]})
+        AgentSettings.from_env({**ENV, "DATABASE_MAINTENANCE_URL": ENV["DATABASE_AGENTS_URL"]})
 
 
-@pytest.mark.parametrize("missing", ["DATABASE_URL", "REDIS_URL", "ENCRYPTION_KEY"])
+@pytest.mark.parametrize("missing", ["DATABASE_AGENTS_URL", "REDIS_URL", "ENCRYPTION_KEY"])
 def test_required_settings(missing: str) -> None:
     env = {**ENV, missing: "change-me"}
     with pytest.raises(SettingsError, match=missing):
@@ -156,7 +156,7 @@ def test_required_settings(missing: str) -> None:
 
 def test_settings_never_show_their_secrets() -> None:
     settings = AgentSettings.from_env(ENV)
-    assert "clearsoc_app:x" not in repr(settings)
+    assert "clearsoc_agents:x" not in repr(settings)
     assert ENV["ENCRYPTION_KEY"] not in repr(settings)
 
 

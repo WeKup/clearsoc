@@ -15,8 +15,8 @@ from infra_types import DatabaseUrls
 
 
 @pytest.fixture
-def triage(app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis) -> TriageAgent:
-    return TriageAgent(app_sessions, redis)
+def triage(agent_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis) -> TriageAgent:
+    return TriageAgent(agent_sessions, redis)
 
 
 @pytest.fixture
@@ -37,8 +37,10 @@ def run_triage(triage_consumer: Consumer) -> TriageRunner:
 
 
 @pytest.fixture
-def analyst(app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis) -> AnalystAgent:
-    return AnalystAgent(app_sessions, redis)
+def analyst(
+    agent_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+) -> AnalystAgent:
+    return AnalystAgent(agent_sessions, redis)
 
 
 @pytest.fixture

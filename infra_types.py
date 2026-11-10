@@ -16,6 +16,10 @@ class RedisTarget:
 
 @dataclass(frozen=True)
 class DatabaseUrls:
+    # Superuser du conteneur : migrations, vérifications d'administration et préparation des
+    # données de test (jamais pour vérifier un droit).
     admin: str
-    app: str
+    # Rôle de l'API (clearsoc_api) et rôle des agents (clearsoc_agents), sous RLS.
+    api: str
+    agents: str
     maintenance: str

@@ -127,19 +127,21 @@ Factory = Callable[..., FakeConnector]
 
 
 @pytest.fixture
-async def make_connector(app_sessions: Sessions, redis: aioredis.Redis) -> Callable[..., Any]:
-    org_id = await create_organization(app_sessions)
-    source_id = await _source(app_sessions, org_id)
+async def make_connector(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
+) -> Callable[..., Any]:
+    org_id = await create_organization(seed_sessions)
+    source_id = await _source(seed_sessions, org_id)
     time = FakeTime()
 
     async def factory(pages: list[list[str]]) -> FakeConnector:
         # Relit l'état en base, comme le ferait le poller après un redémarrage.
-        async with tenant_session(app_sessions, org_id) as session:
+        async with tenant_session(agent_sessions, org_id) as session:
             row = await session.get(Source, source_id)
         assert row is not None
         context = ConnectorContext(
             source=SourceRef(org_id, source_id),
-            sessions=app_sessions,
+            sessions=agent_sessions,
             redis=redis,
             sync_state=dict(row.sync_state),
             clock=lambda: NOW,

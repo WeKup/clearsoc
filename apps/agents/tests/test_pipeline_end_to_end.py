@@ -43,7 +43,8 @@ GEO = {"country_code": "DE", "country_name": "Allemagne", "lat": 50.11, "lon": 8
 
 
 async def test_events_become_alerts_then_incidents_in_the_right_organization(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
     run_analyst: AnalystRunner,
@@ -51,26 +52,26 @@ async def test_events_become_alerts_then_incidents_in_the_right_organization(
     # Organisation A : deux sources. Une rafale SSH, puis la même IP vue par une autre source,
     # et sans rapport, un secret exposé.
     prod = await create_org_with_source(
-        app_sessions, "A", service="aws", region="eu-west-3", name="prod-eu-west-3"
+        seed_sessions, "A", service="aws", region="eu-west-3", name="prod-eu-west-3"
     )
     org_a = prod.organization_id
-    repo = await add_source(app_sessions, org_a, service="github", name="acme-corp/api-gateway")
+    repo = await add_source(seed_sessions, org_a, service="github", name="acme-corp/api-gateway")
     for n in range(12):
         failure = auth_failure(at=T0 + n * 5 * s, src_endpoint={"ip": ATTACKER_IP, "geo": GEO})
-        await ingest_event(app_sessions, redis, prod, failure)
-    await ingest_event(app_sessions, redis, repo, detection(at=T0 + 3 * 60 * s))
-    await ingest_event(app_sessions, redis, repo, secret_finding(time=T0 + 10 * s))
+        await ingest_event(agent_sessions, redis, prod, failure)
+    await ingest_event(agent_sessions, redis, repo, detection(at=T0 + 3 * 60 * s))
+    await ingest_event(agent_sessions, redis, repo, secret_finding(time=T0 + 10 * s))
     # Organisation B : la même IP, au même moment.
-    other = await create_org_with_source(app_sessions, "B")
+    other = await create_org_with_source(seed_sessions, "B")
     org_b = other.organization_id
-    await ingest_event(app_sessions, redis, other, detection(at=T0 + 30 * s))
+    await ingest_event(agent_sessions, redis, other, detection(at=T0 + 30 * s))
 
     assert await run_triage() == 15
     assert await run_analyst() == 4  # brute force, détection A, secret, détection B
 
     # --- A : deux incidents ---
     secret, bruteforce = sorted(
-        await incidents_of(app_sessions, org_a), key=lambda i: "exposé" not in i.title
+        await incidents_of(agent_sessions, org_a), key=lambda i: "exposé" not in i.title
     )
     # Titres rédigés par les templates (2.7) ; le titre brut reste dans la chronologie.
     assert "exposé" in secret.title
@@ -84,7 +85,7 @@ async def test_events_become_alerts_then_incidents_in_the_right_organization(
     assert secret.alert_count == 1
     assert {bruteforce.number, secret.number} == {1000, 1001}
 
-    async with tenant_session(app_sessions, org_a) as session:
+    async with tenant_session(agent_sessions, org_a) as session:
         entities = {
             (e.kind, e.value, e.role)
             for e in (
@@ -112,10 +113,10 @@ async def test_events_become_alerts_then_incidents_in_the_right_organization(
         ("aws", "prod-eu-west-3", True),
         ("github", "acme-corp/api-gateway", False),
     ]
-    created = await rows_of(app_sessions, org_a, IncidentActivity)
+    created = await rows_of(agent_sessions, org_a, IncidentActivity)
     assert sorted(a.action for a in created) == ["created", "created"]
     assert {a.actor_id for a in created} == {"analyst"}
-    [attack] = await rows_of(app_sessions, org_a, Attack)
+    [attack] = await rows_of(agent_sessions, org_a, Attack)
     assert (attack.attack_type, attack.severity, str(attack.ip)) == (
         "brute-force",
         "warning",
@@ -129,10 +130,10 @@ async def test_events_become_alerts_then_incidents_in_the_right_organization(
     assert attack.incident_id == bruteforce.id
 
     # --- B : son propre incident, rien de A ---
-    [incident_b] = await incidents_of(app_sessions, org_b)
+    [incident_b] = await incidents_of(agent_sessions, org_b)
     assert incident_b.alert_count == 1
     assert incident_b.number == 1000
-    links_b = await rows_of(app_sessions, org_b, IncidentAlert)
+    links_b = await rows_of(agent_sessions, org_b, IncidentAlert)
     assert len(links_b) == 1
-    async with tenant_session(app_sessions, org_b) as session:
+    async with tenant_session(agent_sessions, org_b) as session:
         assert await verify_activity_journal(session) == []

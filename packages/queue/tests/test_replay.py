@@ -45,15 +45,17 @@ async def stream_ids(redis: aioredis.Redis) -> list[tuple[str, str]]:
 
 
 async def test_replay_publishes_only_unprocessed_events_of_the_requested_organization(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
-    org_a = await seed_org(app_sessions, "a")  # 1 événement DÉJÀ traité (il a une alerte)
-    org_b = await seed_org(app_sessions, "b")
-    new_a = await add_raw_events(app_sessions, org_a, 3)
-    await add_raw_events(app_sessions, org_b, 2)
+    org_a = await seed_org(seed_sessions, "a")  # 1 événement DÉJÀ traité (il a une alerte)
+    org_b = await seed_org(seed_sessions, "b")
+    new_a = await add_raw_events(agent_sessions, org_a, 3)
+    await add_raw_events(agent_sessions, org_b, 2)
 
     report = await replay_raw_events(
-        app_sessions, redis, org_a.org_id, since=datetime(2020, 1, 1, tzinfo=UTC)
+        agent_sessions, redis, org_a.org_id, since=datetime(2020, 1, 1, tzinfo=UTC)
     )
 
     assert report.published == 3
@@ -64,12 +66,14 @@ async def test_replay_publishes_only_unprocessed_events_of_the_requested_organiz
 
 
 async def test_replay_all_includes_already_processed_events(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
-    org = await seed_org(app_sessions, "all")
-    await add_raw_events(app_sessions, org, 2)
+    org = await seed_org(seed_sessions, "all")
+    await add_raw_events(agent_sessions, org, 2)
     report = await replay_raw_events(
-        app_sessions,
+        agent_sessions,
         redis,
         org.org_id,
         since=datetime(2020, 1, 1, tzinfo=UTC),
@@ -79,24 +83,28 @@ async def test_replay_all_includes_already_processed_events(
 
 
 async def test_dry_run_counts_without_publishing(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
-    org = await seed_org(app_sessions, "dry")
-    await add_raw_events(app_sessions, org, 4)
+    org = await seed_org(seed_sessions, "dry")
+    await add_raw_events(agent_sessions, org, 4)
     report = await replay_raw_events(
-        app_sessions, redis, org.org_id, since=datetime(2020, 1, 1, tzinfo=UTC), dry_run=True
+        agent_sessions, redis, org.org_id, since=datetime(2020, 1, 1, tzinfo=UTC), dry_run=True
     )
     assert report.published == 4
     assert await redis.xlen(STREAM) == 0
 
 
 async def test_since_and_until_select_a_time_window(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
-    org = await seed_org(app_sessions, "window")
-    ids = await add_raw_events(app_sessions, org, 10)  # une par seconde à partir de T0
+    org = await seed_org(seed_sessions, "window")
+    ids = await add_raw_events(agent_sessions, org, 10)  # une par seconde à partir de T0
     report = await replay_raw_events(
-        app_sessions,
+        agent_sessions,
         redis,
         org.org_id,
         since=T0 + timedelta(seconds=3),
@@ -108,11 +116,11 @@ async def test_since_and_until_select_a_time_window(
 
 
 async def test_replay_requires_timezone_aware_dates(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    agent_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
 ) -> None:
     with pytest.raises(ValueError, match="fuseau"):
         await replay_raw_events(
-            app_sessions,
+            agent_sessions,
             redis,
             uuid.uuid4(),
             since=datetime(2026, 11, 6),  # noqa: DTZ001
@@ -124,12 +132,14 @@ async def test_replay_requires_timezone_aware_dates(
 
 
 async def test_message_cut_by_maxlen_is_recovered_by_replay_exactly_once(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
     """Le scénario complet : MAXLEN coupe 20 messages sur 30, le rejeu les récupère,
     et ceux qui avaient survécu ne sont pas traités une seconde fois."""
-    org = await seed_org(app_sessions, "maxlen")
-    ids = await add_raw_events(app_sessions, org, 30)
+    org = await seed_org(seed_sessions, "maxlen")
+    ids = await add_raw_events(agent_sessions, org, 30)
     maxlen = 10
 
     for raw_id in ids:  # l'ingestion publie plus vite que le consumer ne lit
@@ -145,7 +155,7 @@ async def test_message_cut_by_maxlen_is_recovered_by_replay_exactly_once(
     runner = asyncio.create_task(consumer.run(stop))
 
     report = await replay_raw_events(
-        app_sessions,
+        agent_sessions,
         redis,
         org.org_id,
         since=datetime(2020, 1, 1, tzinfo=UTC),
@@ -167,10 +177,12 @@ async def test_message_cut_by_maxlen_is_recovered_by_replay_exactly_once(
 
 
 async def test_replay_stops_instead_of_overflowing_when_the_consumer_is_stuck(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
-    org = await seed_org(app_sessions, "stalled")
-    await add_raw_events(app_sessions, org, 20)
+    org = await seed_org(seed_sessions, "stalled")
+    await add_raw_events(agent_sessions, org, 20)
     await make_consumer(redis, Recorder())  # un groupe existe, mais personne ne lit
     for _ in range(6):
         await publish(
@@ -183,7 +195,7 @@ async def test_replay_stops_instead_of_overflowing_when_the_consumer_is_stuck(
 
     with pytest.raises(ReplayStalledError, match=GROUP):
         await replay_raw_events(
-            app_sessions,
+            agent_sessions,
             redis,
             org.org_id,
             since=datetime(2020, 1, 1, tzinfo=UTC),

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clearsoc_db.models import Organization, Source
 from clearsoc_db.repositories.sources import list_pollable_sources
-from clearsoc_db.roles import APP_ROLE, POLLER_ROLE
+from clearsoc_db.roles import AGENTS_ROLE, API_ROLE, POLLER_ROLE
 from clearsoc_db.tenancy import tenant_session
 
 pytestmark = pytest.mark.docker
@@ -28,11 +28,13 @@ async def _source(sessions: Sessions, **values: object) -> Source:
     return source
 
 
-async def test_lists_only_identifiers_of_active_real_sources(app_sessions: Sessions) -> None:
-    active = await _source(app_sessions)
-    disabled = await _source(app_sessions, enabled=False)
-    demo = await _source(app_sessions, is_demo=True)
-    async with app_sessions() as session, session.begin():
+async def test_lists_only_identifiers_of_active_real_sources(
+    seed_sessions: Sessions, agent_sessions: Sessions
+) -> None:
+    active = await _source(seed_sessions)
+    disabled = await _source(seed_sessions, enabled=False)
+    demo = await _source(seed_sessions, is_demo=True)
+    async with agent_sessions() as session, session.begin():
         listed = await list_pollable_sources(session)
         # Les sources restent invisibles en lecture directe dans la même session.
         assert (await session.execute(select(Source))).first() is None
@@ -47,16 +49,20 @@ async def test_list_function_is_hardened(admin: asyncpg.Connection) -> None:
         """
         SELECT p.prosecdef, p.proconfig, pg_get_userbyid(p.proowner) AS owner,
                has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
-               has_function_privilege($1, p.oid, 'EXECUTE') AS app_exec
+               has_function_privilege($1, p.oid, 'EXECUTE') AS app_exec,
+               has_function_privilege($2, p.oid, 'EXECUTE') AS api_exec
         FROM pg_proc p WHERE p.proname = 'poller_list_sources'
         """,
-        APP_ROLE,
+        AGENTS_ROLE,
+        API_ROLE,
     )
     assert fn["prosecdef"] is True
     assert fn["proconfig"] == ["search_path=pg_catalog, pg_temp"]
     assert fn["owner"] == POLLER_ROLE
     assert fn["public_exec"] is False
     assert fn["app_exec"] is True
+    # L'API ne peut pas lister les sources de toutes les organisations (limite fermée en 2.8).
+    assert fn["api_exec"] is False
 
     columns = await admin.fetch(
         """

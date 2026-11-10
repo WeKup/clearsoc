@@ -37,15 +37,16 @@ DEAD = dead_letter_stream(STREAM_RAW_EVENTS)
 
 
 async def test_classified_alert_is_written_and_published(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    raw_id = await ingest_event(app_sessions, redis, source, secret_finding())
+    source = await create_org_with_source(seed_sessions)
+    raw_id = await ingest_event(agent_sessions, redis, source, secret_finding())
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.source_id == source.source_id
     assert alert.raw_event_id == raw_id
     assert alert.severity == "critical"
@@ -63,49 +64,54 @@ async def test_classified_alert_is_written_and_published(
 
 
 async def test_event_matching_no_rule_is_an_info_alert(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await ingest_event(app_sessions, redis, source, vuln_finding(4.3))
+    source = await create_org_with_source(seed_sessions)
+    await ingest_event(agent_sessions, redis, source, vuln_finding(4.3))
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.severity == "info"
     assert alert.rule_ids == []
     assert len(await classified_messages(redis)) == 1
 
 
 async def test_isolated_auth_failure_is_counted_but_not_alerted(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await ingest_event(app_sessions, redis, source, auth_failure())
+    source = await create_org_with_source(seed_sessions)
+    await ingest_event(agent_sessions, redis, source, auth_failure())
     assert await run_triage() == 1
 
-    assert await alerts_of(app_sessions, source.organization_id) == []
+    assert await alerts_of(agent_sessions, source.organization_id) == []
     assert await redis.xlen(STREAM_ALERTS_CLASSIFIED) == 0
     assert await redis.xlen(DEAD) == 0
 
 
 async def test_auth_failure_with_another_rule_is_alerted_normally(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await ingest_event(app_sessions, redis, source, auth_failure(severity_id=5))
+    source = await create_org_with_source(seed_sessions)
+    await ingest_event(agent_sessions, redis, source, auth_failure(severity_id=5))
     await run_triage()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.rule_ids == ["R-SOURCE-HIGH"]
 
 
 async def test_suppressed_alert_is_kept_but_not_published(
-    app_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
+    redis: aioredis.Redis,
 ) -> None:
     """L'étape de suppression existe : une règle (phase 2) renseigne `suppressed_by`."""
     rule_id = uuid.uuid4()
@@ -117,14 +123,14 @@ async def test_suppressed_alert_is_kept_but_not_published(
         seen.append((org, ev, classification))
         return rule_id
 
-    agent = TriageAgent(app_sessions, redis, suppressor=suppress_secrets)
+    agent = TriageAgent(agent_sessions, redis, suppressor=suppress_secrets)
     consumer = agent.consumer(redis, "c", min_idle_ms=0)
     await consumer.setup()
-    source = await create_org_with_source(app_sessions)
-    await ingest_event(app_sessions, redis, source, secret_finding())
+    source = await create_org_with_source(seed_sessions)
+    await ingest_event(agent_sessions, redis, source, secret_finding())
     await consumer.poll_once()
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.suppressed_by == rule_id
     assert alert.severity == "critical"  # la classification n'est pas modifiée
     assert await redis.xlen(STREAM_ALERTS_CLASSIFIED) == 0
@@ -148,15 +154,16 @@ async def test_unknown_raw_event_goes_to_dead_letter(
 
 
 async def test_raw_event_of_another_organization_is_not_readable(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
     """Un message qui associe l'événement de A à l'organisation B : la RLS le cache, rien n'est
     créé ni chez A ni chez B."""
-    source_a = await create_org_with_source(app_sessions, "A")
-    source_b = await create_org_with_source(app_sessions, "B")
-    raw_a = await ingest_event(app_sessions, redis, source_a, secret_finding())
+    source_a = await create_org_with_source(seed_sessions, "A")
+    source_b = await create_org_with_source(seed_sessions, "B")
+    raw_a = await ingest_event(agent_sessions, redis, source_a, secret_finding())
     # On retire le message légitime de A : seul reste le message forgé.
     await redis.xdel(STREAM_RAW_EVENTS, *[i for i, _ in await redis.xrange(STREAM_RAW_EVENTS)])
     await publish(
@@ -166,8 +173,8 @@ async def test_raw_event_of_another_organization_is_not_readable(
     )
     await run_triage()
 
-    assert await alerts_of(app_sessions, source_a.organization_id) == []
-    assert await alerts_of(app_sessions, source_b.organization_id) == []
+    assert await alerts_of(agent_sessions, source_a.organization_id) == []
+    assert await alerts_of(agent_sessions, source_b.organization_id) == []
     assert await redis.xlen(DEAD) == 1
 
 
@@ -186,15 +193,16 @@ async def test_alert_message_on_the_raw_stream_goes_to_dead_letter(
 
 
 async def test_invalid_stored_event_goes_to_dead_letter_without_its_content(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     run_triage: TriageRunner,
 ) -> None:
     """Un `normalized` invalide (écrit hors de `ingest()`) part en dead letter dès la première
     tentative, et la raison ne recopie pas la valeur fautive."""
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     raw_id = uuid.uuid4()
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         session.add(
             RawEvent(
                 id=raw_id,
@@ -215,4 +223,4 @@ async def test_invalid_stored_event_goes_to_dead_letter_without_its_content(
     [(_, entry)] = await redis.xrange(DEAD)
     assert entry["deliveries"] == "1"
     assert "AKIA" not in entry["reason"]
-    assert await alerts_of(app_sessions, source.organization_id) == []
+    assert await alerts_of(agent_sessions, source.organization_id) == []

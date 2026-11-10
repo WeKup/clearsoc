@@ -34,11 +34,11 @@ async def _source(sessions: Sessions) -> SourceRef:
 
 
 async def test_ingest_writes_then_publishes_identifiers(
-    app_sessions: Sessions, redis: aioredis.Redis
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
 ) -> None:
-    source = await _source(app_sessions)
+    source = await _source(seed_sessions)
     raw_id = await ingest(
-        app_sessions,
+        agent_sessions,
         redis,
         source,
         payload={"k": "v"},
@@ -46,7 +46,7 @@ async def test_ingest_writes_then_publishes_identifiers(
         event_type="webhook.event",
         origin=IncidentOrigin.BACKFILL,
     )
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         row = await session.get(RawEvent, raw_id)
     assert row is not None
     assert (row.payload, row.origin, row.event_type) == ({"k": "v"}, "backfill", "webhook.event")
@@ -60,18 +60,18 @@ async def test_ingest_writes_then_publishes_identifiers(
 
 
 async def test_source_of_another_organization_cannot_be_written_to(
-    app_sessions: Sessions, redis: aioredis.Redis
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
 ) -> None:
     """Une organisation mal associée à une source : la clé étrangère composite refuse."""
-    source_a = await _source(app_sessions)
-    source_b = await _source(app_sessions)
+    source_a = await _source(seed_sessions)
+    source_b = await _source(seed_sessions)
     forged = SourceRef(source_a.organization_id, source_b.source_id)
     with pytest.raises(IntegrityError):
         await ingest(
-            app_sessions, redis, forged, payload={}, event=EVENT, event_type="webhook.event"
+            agent_sessions, redis, forged, payload={}, event=EVENT, event_type="webhook.event"
         )
     assert await redis.xlen("raw_events") == 0
-    async with tenant_session(app_sessions, source_b.organization_id) as session:
+    async with tenant_session(agent_sessions, source_b.organization_id) as session:
         assert (await session.execute(select(RawEvent))).first() is None
 
 
@@ -85,25 +85,28 @@ async def test_source_of_another_organization_cannot_be_written_to(
     ],
 )
 async def test_unbounded_payload_is_refused_before_writing(
-    app_sessions: Sessions, redis: aioredis.Redis, payload: dict[str, object]
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    payload: dict[str, object],
 ) -> None:
-    source = await _source(app_sessions)
+    source = await _source(seed_sessions)
     with pytest.raises(OcsfValidationError):
         await ingest(
-            app_sessions, redis, source, payload=payload, event=EVENT, event_type="webhook.event"
+            agent_sessions, redis, source, payload=payload, event=EVENT, event_type="webhook.event"
         )
     assert await redis.xlen("raw_events") == 0
 
 
 async def test_publish_failure_keeps_the_event_for_replay(
-    app_sessions: Sessions, caplog: pytest.LogCaptureFixture
+    seed_sessions: Sessions, agent_sessions: Sessions, caplog: pytest.LogCaptureFixture
 ) -> None:
-    source = await _source(app_sessions)
+    source = await _source(seed_sessions)
     unreachable = aioredis.Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.2)
     raw_id = await ingest(
-        app_sessions, unreachable, source, payload={}, event=EVENT, event_type="webhook.event"
+        agent_sessions, unreachable, source, payload={}, event=EVENT, event_type="webhook.event"
     )
     await unreachable.aclose()
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         assert await session.get(RawEvent, raw_id) is not None
     assert "clearsoc_queue.replay" in caplog.text

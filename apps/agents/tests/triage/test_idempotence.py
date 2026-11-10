@@ -60,17 +60,18 @@ async def _crash_then_recover(triage: TriageAgent, redis: aioredis.Redis) -> Cra
     ],
 )
 async def test_crash_after_handler_creates_a_single_alert(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     triage: TriageAgent,
     build: Any,
 ) -> None:
-    source = await create_org_with_source(app_sessions)
-    await ingest_event(app_sessions, redis, source, build())
+    source = await create_org_with_source(seed_sessions)
+    await ingest_event(agent_sessions, redis, source, build())
 
     await _crash_then_recover(triage, redis)
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     # Publiée deux fois (une par passage), avec la MÊME clé d'idempotence : l'Analyst
     # (consumer idempotent + clé d'unicité en base) n'en tirera qu'un traitement.
     published = await classified_messages(redis)
@@ -79,7 +80,8 @@ async def test_crash_after_handler_creates_a_single_alert(
 
 
 async def test_crash_on_the_threshold_event_keeps_the_exact_count(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     triage: TriageAgent,
 ) -> None:
@@ -87,38 +89,41 @@ async def test_crash_on_the_threshold_event_keeps_the_exact_count(
     même échec n'est pas recompté (11, pas 12) et l'alerte reste unique."""
     from datetime import timedelta
 
-    source = await create_org_with_source(app_sessions)
+    source = await create_org_with_source(seed_sessions)
     for n in range(10):
-        await ingest_event(app_sessions, redis, source, auth_failure(at=T0 + timedelta(seconds=n)))
+        await ingest_event(
+            agent_sessions, redis, source, auth_failure(at=T0 + timedelta(seconds=n))
+        )
     ok = triage.consumer(redis, "worker", min_idle_ms=0)
     await ok.setup()
     while await ok.poll_once():
         pass
-    await ingest_event(app_sessions, redis, source, auth_failure(at=T0 + timedelta(seconds=10)))
+    await ingest_event(agent_sessions, redis, source, auth_failure(at=T0 + timedelta(seconds=10)))
 
     await _crash_then_recover(triage, redis)
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.event_count == 11
     assert {m.alert_id for m in await classified_messages(redis)} == {alert.id}
 
 
 async def test_processing_the_same_message_many_times_changes_nothing(
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     triage: TriageAgent,
 ) -> None:
     """Sans passer par le consumer : `process` appelé 5 fois sur le même message."""
     from clearsoc_queue.streams import Delivery, StreamMessage
 
-    source = await create_org_with_source(app_sessions)
-    raw_id = await ingest_event(app_sessions, redis, source, secret_finding())
+    source = await create_org_with_source(seed_sessions)
+    raw_id = await ingest_event(agent_sessions, redis, source, secret_finding())
     delivery = Delivery(
         StreamMessage(organization_id=source.organization_id, raw_event_id=raw_id), "1-0", 1
     )
     for _ in range(5):
         await triage.process(delivery)
 
-    [alert] = await alerts_of(app_sessions, source.organization_id)
+    [alert] = await alerts_of(agent_sessions, source.organization_id)
     assert alert.event_count == 1
     assert alert.rule_ids == ["R-SECRET-EXPOSED"]

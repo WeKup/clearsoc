@@ -1,7 +1,12 @@
 """Rôles PostgreSQL de l'application et activation de leur connexion.
 
-- `clearsoc_app` : API et agents. Ni superuser, ni BYPASSRLS, ni propriétaire des tables :
-  la RLS s'applique donc toujours à lui.
+- `clearsoc_api` : l'API. `clearsoc_agents` : les agents (Triage, Analyst, poller). Ni
+  superuser, ni BYPASSRLS, ni propriétaires des tables : la RLS s'applique toujours à eux.
+  Chacun n'a que les droits de son processus (migration 0008) : l'API ne peut pas appeler
+  `poller_list_sources`, les agents ne peuvent pas appeler `auth_find_user` ni changer le
+  statut d'un incident.
+- `clearsoc_app` : ancien rôle commun à l'API et aux agents (jusqu'à 0007). Sans droit ni
+  LOGIN depuis 0008.
 - `clearsoc_maintenance` : purge des événements bruts et reset des données de démo.
   Pas de BYPASSRLS : SELECT et DELETE sur quatre tables, bornés par la RLS aux événements
   bruts de plus de 7 jours et aux données de démo. Aucun INSERT ni UPDATE. Son URL n'est
@@ -16,7 +21,7 @@ Les migrations créent ces rôles sans droit de connexion. Au déploiement, apr�
 migrations, on leur donne LOGIN et un mot de passe :
 
     uv run python -m clearsoc_db.roles
-    # lit DATABASE_ADMIN_URL, DB_APP_PASSWORD, DB_MAINTENANCE_PASSWORD
+    # lit DATABASE_ADMIN_URL, DB_API_PASSWORD, DB_AGENTS_PASSWORD, DB_MAINTENANCE_PASSWORD
 """
 
 import asyncio
@@ -26,14 +31,16 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import asyncpg
 
-APP_ROLE = "clearsoc_app"
+API_ROLE = "clearsoc_api"
+AGENTS_ROLE = "clearsoc_agents"
 MAINTENANCE_ROLE = "clearsoc_maintenance"
 AUTH_ROLE = "clearsoc_auth"
 INGEST_ROLE = "clearsoc_ingest"
 # Propriétaire de `poller_list_sources` (0006). Ne se connecte jamais.
 POLLER_ROLE = "clearsoc_poller"
-# Rôles qui reçoivent un droit de connexion (clearsoc_auth n'en a jamais).
-ROLES = (APP_ROLE, MAINTENANCE_ROLE)
+# Rôles qui reçoivent un droit de connexion (clearsoc_auth, clearsoc_ingest, clearsoc_poller
+# et l'ancien clearsoc_app n'en ont jamais).
+ROLES = (API_ROLE, AGENTS_ROLE, MAINTENANCE_ROLE)
 
 # Mot de passe imposé : long et sans caractère spécial SQL, donc sans échappement possible
 # à rater. Générer avec : python -c "import secrets; print(secrets.token_urlsafe(32))"
@@ -67,9 +74,30 @@ def role_url(admin_url: str, role: str, password: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+class WrongRoleError(RuntimeError):
+    pass
+
+
+async def require_role(url: str, expected: str) -> None:
+    """Refuse de démarrer si l'URL ne se connecte pas avec le rôle attendu.
+
+    Appelé au démarrage de l'API (`clearsoc_api`) et des agents (`clearsoc_agents`) : une URL
+    interchangée par erreur donnerait à un processus les droits de l'autre. Le message ne
+    contient jamais l'URL (elle porte le mot de passe).
+    """
+    conn = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://", 1))
+    try:
+        current = str(await conn.fetchval("SELECT current_user"))
+    finally:
+        await conn.close()
+    if current != expected:
+        raise WrongRoleError(f"Connecté en tant que {current}, rôle attendu : {expected}")
+
+
 async def _main() -> None:
     admin_url = os.environ["DATABASE_ADMIN_URL"]
-    await enable_login(admin_url, APP_ROLE, os.environ["DB_APP_PASSWORD"])
+    await enable_login(admin_url, API_ROLE, os.environ["DB_API_PASSWORD"])
+    await enable_login(admin_url, AGENTS_ROLE, os.environ["DB_AGENTS_PASSWORD"])
     await enable_login(admin_url, MAINTENANCE_ROLE, os.environ["DB_MAINTENANCE_PASSWORD"])
 
 

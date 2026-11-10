@@ -99,7 +99,7 @@ class CountingBody:
 async def test_valid_request_is_accepted_with_a_minimal_response(
     client: httpx.AsyncClient,
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
 ) -> None:
     response = await post(client, source)
@@ -113,7 +113,7 @@ async def test_valid_request_is_accepted_with_a_minimal_response(
     assert str(source.source_id) not in response.text
     assert not any(h.lower().startswith("x-clearsoc") for h in response.headers)
 
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         row = (await session.execute(select(RawEvent))).scalar_one()
     assert row.id == event_id
     assert row.source_id == source.source_id
@@ -281,20 +281,20 @@ async def test_malformed_source_id_is_rejected_like_an_unknown_source(
 async def test_disabled_source_is_rejected(
     client: httpx.AsyncClient,
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    await set_source_enabled(app_sessions, source.organization_id, source.source_id, False)
+    await set_source_enabled(seed_sessions, source.organization_id, source.source_id, False)
     assert_unauthorized(await post(client, source))
 
 
 async def test_non_webhook_source_is_rejected(
     client: httpx.AsyncClient,
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     """L'id d'une source GitHub ou AWS n'ouvre pas le webhook."""
     other_id = uuid.uuid4()
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(seed_sessions, source.organization_id) as session:
         session.add(
             Source(
                 id=other_id,
@@ -312,11 +312,11 @@ async def test_every_rejection_is_byte_for_byte_identical(
     client: httpx.AsyncClient,
     source: WebhookSource,
     make_source: SourceFactory,
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     """Statut, en-têtes et corps : rien ne permet de savoir quelle vérification a échoué."""
     disabled = await make_source()
-    await set_source_enabled(app_sessions, disabled.organization_id, disabled.source_id, False)
+    await set_source_enabled(seed_sessions, disabled.organization_id, disabled.source_id, False)
     raw = encode(PAYLOAD)
     replayed = signed_headers(source.secret, raw, NOW)
     assert (await client.post(source.url, content=raw, headers=replayed)).status_code == 202
@@ -370,7 +370,7 @@ async def test_secret_of_another_organization_does_not_open_the_source(
 async def test_replayed_request_is_rejected(
     client: httpx.AsyncClient,
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     raw = encode(PAYLOAD)
     headers = signed_headers(source.secret, raw, NOW)
@@ -379,7 +379,7 @@ async def test_replayed_request_is_rejected(
 
     assert first.status_code == 202
     assert_unauthorized(second)
-    assert await raw_event_count(app_sessions, source.organization_id) == 1
+    assert await raw_event_count(agent_sessions, source.organization_id) == 1
 
 
 async def test_replay_key_is_prefixed_by_source_and_has_a_ttl(
@@ -613,12 +613,12 @@ async def test_object_at_key_bound_is_accepted(
 async def test_rejected_payload_writes_nothing(
     client: httpx.AsyncClient,
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
 ) -> None:
     for raw in (b"[]", b'{"a":"\\u0000"}', b"{"):
         assert (await post(client, source, body=raw)).status_code == 400
-    assert await raw_event_count(app_sessions, source.organization_id) == 0
+    assert await raw_event_count(agent_sessions, source.organization_id) == 0
     assert await redis.xlen("raw_events") == 0
 
 
@@ -715,7 +715,7 @@ async def test_rate_limit_is_identical_for_every_kind_of_source_id(
     make_client: ClientFactory,
     make_app: Any,
     make_source: SourceFactory,
-    app_sessions: async_sessionmaker[AsyncSession],
+    seed_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
     """Connue, inventée, désactivée, mal formée : le 429 tombe à la même requête, et il est
     identique octet pour octet (statut, en-têtes dont Retry-After, corps). Rien dans la limite
@@ -723,7 +723,7 @@ async def test_rate_limit_is_identical_for_every_kind_of_source_id(
     app = make_app(source_limit=_rule(3))
     known = await make_source()
     disabled = await make_source()
-    await set_source_enabled(app_sessions, disabled.organization_id, disabled.source_id, False)
+    await set_source_enabled(seed_sessions, disabled.organization_id, disabled.source_id, False)
     urls = {
         "connue": known.url,
         "inventée": f"/api/v1/ingest/webhook/{uuid.uuid4()}",
@@ -815,11 +815,12 @@ def _rule(limit: int) -> Any:
 async def test_organization_in_the_body_is_ignored(
     client: httpx.AsyncClient,
     make_source: SourceFactory,
-    app_sessions: async_sessionmaker[AsyncSession],
+    api_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
 ) -> None:
     source_a = await make_source()
-    org_b = await create_organization(app_sessions, "Victime")
+    org_b = await create_organization(api_sessions, "Victime")
     hostile = {
         "organization_id": str(org_b),
         "organizationId": str(org_b),
@@ -830,8 +831,8 @@ async def test_organization_in_the_body_is_ignored(
     response = await post(client, source_a, hostile)
 
     assert response.status_code == 202, response.text
-    assert await raw_event_count(app_sessions, org_b) == 0
-    async with tenant_session(app_sessions, source_a.organization_id) as session:
+    assert await raw_event_count(agent_sessions, org_b) == 0
+    async with tenant_session(agent_sessions, source_a.organization_id) as session:
         row = (await session.execute(select(RawEvent))).scalar_one()
     assert row.organization_id == source_a.organization_id
     assert row.source_id == source_a.source_id
@@ -860,10 +861,10 @@ async def test_secret_has_at_least_32_random_bytes(make_source: SourceFactory) -
 
 async def test_secret_is_stored_encrypted_in_a_versioned_object(
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    agent_sessions: async_sessionmaker[AsyncSession],
     cipher: CredentialCipher,
 ) -> None:
-    async with tenant_session(app_sessions, source.organization_id) as session:
+    async with tenant_session(agent_sessions, source.organization_id) as session:
         row = await session.get(Source, source.source_id)
     assert row is not None
     assert row.service == "webhook"
@@ -877,12 +878,12 @@ async def test_secret_is_stored_encrypted_in_a_versioned_object(
 
 
 async def test_revealed_secret_does_not_leak_through_repr_or_str(
-    app_sessions: async_sessionmaker[AsyncSession], cipher: CredentialCipher
+    api_sessions: async_sessionmaker[AsyncSession], cipher: CredentialCipher
 ) -> None:
     from clearsoc_connectors.webhook import create_webhook_source
 
-    org = await create_organization(app_sessions)
-    created = await create_webhook_source(app_sessions, cipher, org, name="Grafana")
+    org = await create_organization(api_sessions)
+    created = await create_webhook_source(api_sessions, cipher, org, name="Grafana")
     value = created.secret.reveal()
     for text in (repr(created), str(created), repr(created.secret), str(created.secret)):
         assert value not in text
@@ -892,13 +893,13 @@ async def test_revealed_secret_does_not_leak_through_repr_or_str(
 async def test_rotation_refuses_the_old_secret_immediately(
     client: httpx.AsyncClient,
     source: WebhookSource,
-    app_sessions: async_sessionmaker[AsyncSession],
+    api_sessions: async_sessionmaker[AsyncSession],
     cipher: CredentialCipher,
 ) -> None:
     assert (await post(client, source, {"n": 1})).status_code == 202
 
     new_secret = (
-        await rotate_webhook_secret(app_sessions, cipher, source.organization_id, source.source_id)
+        await rotate_webhook_secret(api_sessions, cipher, source.organization_id, source.source_id)
     ).reveal()
 
     assert new_secret != source.secret
@@ -908,7 +909,7 @@ async def test_rotation_refuses_the_old_secret_immediately(
 
 async def test_rotation_is_confined_to_the_organization(
     make_source: SourceFactory,
-    app_sessions: async_sessionmaker[AsyncSession],
+    api_sessions: async_sessionmaker[AsyncSession],
     cipher: CredentialCipher,
 ) -> None:
     """Faire tourner le secret d'une source de B depuis A est impossible (RLS)."""
@@ -916,7 +917,7 @@ async def test_rotation_is_confined_to_the_organization(
     source_b = await make_source()
     with pytest.raises(LookupError):
         await rotate_webhook_secret(
-            app_sessions, cipher, source_a.organization_id, source_b.source_id
+            api_sessions, cipher, source_a.organization_id, source_b.source_id
         )
 
 
@@ -929,7 +930,7 @@ async def test_no_secret_signature_or_body_in_logs_or_errors(
     client: httpx.AsyncClient,
     source: WebhookSource,
     caplog: pytest.LogCaptureFixture,
-    app_sessions: async_sessionmaker[AsyncSession],
+    api_sessions: async_sessionmaker[AsyncSession],
     cipher: CredentialCipher,
 ) -> None:
     caplog.set_level(logging.DEBUG)
@@ -949,7 +950,7 @@ async def test_no_secret_signature_or_body_in_logs_or_errors(
         await post(client, source, {"msg": marker}, headers={"Content-Type": "text/plain"}),
     ]
     rotated = await rotate_webhook_secret(
-        app_sessions, cipher, source.organization_id, source.source_id
+        api_sessions, cipher, source.organization_id, source.source_id
     )
     responses.append(await post(client, source, {"msg": marker}, secret=rotated.reveal()))
 
@@ -969,3 +970,29 @@ async def test_no_secret_signature_or_body_in_logs_or_errors(
         for response in responses:
             assert value not in response.text, f"{label} présent dans une réponse"
             assert value not in str(response.headers), f"{label} présent dans un en-tête"
+
+
+async def test_webhook_runs_as_the_api_role_and_reads_secrets_only_through_the_lookup(
+    make_app: Any, client: httpx.AsyncClient, source: WebhookSource
+) -> None:
+    """Contrôle de 2.8 B : l'application testée ici se connecte avec `clearsoc_api` (pas le
+    superuser de test). Ce rôle ne peut pas lire `sources.credentials_encrypted` ; le secret
+    n'arrive que par `webhook_find_source` (SECURITY DEFINER, propriétaire `clearsoc_ingest`)."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    sessions = make_app().state.deps.sessions
+    async with sessions() as session:
+        assert (await session.execute(text("SELECT current_user"))).scalar_one() == "clearsoc_api"
+    async with tenant_session(sessions, source.organization_id) as session:
+        with pytest.raises(DBAPIError, match="permission denied"):
+            await session.execute(text("SELECT credentials_encrypted FROM sources"))
+    async with sessions() as session, session.begin():
+        found = (
+            await session.execute(
+                text("SELECT organization_id FROM webhook_find_source(:id)"),
+                {"id": source.source_id},
+            )
+        ).scalar_one()
+    assert found == source.organization_id
+    assert (await post(client, source)).status_code == 202

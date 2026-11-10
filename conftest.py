@@ -15,7 +15,7 @@ import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clearsoc_db import migrate
-from clearsoc_db.roles import APP_ROLE, MAINTENANCE_ROLE, enable_login, role_url
+from clearsoc_db.roles import AGENTS_ROLE, API_ROLE, MAINTENANCE_ROLE, enable_login, role_url
 from clearsoc_db.session import create_engine, create_sessionmaker
 from infra_types import DatabaseUrls, RedisTarget
 
@@ -71,7 +71,8 @@ def redis_target() -> Iterator[RedisTarget]:
 # --- Base migrée et accès par les vrais rôles (partagés par les suites db et queue) ---
 
 # Mots de passe de test, propres au conteneur jetable.
-APP_PASSWORD = "test-only-app-password-0123456789"  # noqa: S105
+API_PASSWORD = "test-only-api-password-0123456789"  # noqa: S105
+AGENTS_PASSWORD = "test-only-agents-password-012345678"  # noqa: S105
 MAINTENANCE_PASSWORD = "test-only-maintenance-password-0123"  # noqa: S105
 
 
@@ -80,21 +81,49 @@ def db_urls(postgres_url: str) -> DatabaseUrls:
     migrate.upgrade(postgres_url)
 
     async def _enable() -> None:
-        await enable_login(postgres_url, APP_ROLE, APP_PASSWORD)
+        await enable_login(postgres_url, API_ROLE, API_PASSWORD)
+        await enable_login(postgres_url, AGENTS_ROLE, AGENTS_PASSWORD)
         await enable_login(postgres_url, MAINTENANCE_ROLE, MAINTENANCE_PASSWORD)
 
     asyncio.run(_enable())
     return DatabaseUrls(
         admin=postgres_url,
-        app=role_url(postgres_url, APP_ROLE, APP_PASSWORD),
+        api=role_url(postgres_url, API_ROLE, API_PASSWORD),
+        agents=role_url(postgres_url, AGENTS_ROLE, AGENTS_PASSWORD),
         maintenance=role_url(postgres_url, MAINTENANCE_ROLE, MAINTENANCE_PASSWORD),
     )
 
 
 @pytest.fixture
-async def app_sessions(db_urls: DatabaseUrls) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """Sessions du rôle applicatif (celui de l'API et des agents)."""
-    engine = create_engine(db_urls.app, pool_size=10, max_overflow=10)
+async def api_sessions(db_urls: DatabaseUrls) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions du rôle de l'API (`clearsoc_api`)."""
+    engine = create_engine(db_urls.api, pool_size=10, max_overflow=10)
+    yield create_sessionmaker(engine)
+    await engine.dispose()
+
+
+@pytest.fixture
+async def agent_sessions(
+    db_urls: DatabaseUrls,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions du rôle des agents (`clearsoc_agents`)."""
+    engine = create_engine(db_urls.agents, pool_size=10, max_overflow=10)
+    yield create_sessionmaker(engine)
+    await engine.dispose()
+
+
+@pytest.fixture
+async def seed_sessions(
+    db_urls: DatabaseUrls,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions SUPERUSER, pour PRÉPARER les données d'un test (organisations, sources…).
+
+    Chaque rôle n'a que les droits de son processus : aucun ne peut plus créer seul tout ce
+    qu'un test met en place (l'API crée les organisations, les agents les incidents). La
+    préparation passe donc par le superuser ; ce qui est vérifié passe TOUJOURS par le rôle
+    réel (`api_sessions`, `agent_sessions`).
+    """
+    engine = create_engine(db_urls.admin, pool_size=5, max_overflow=5)
     yield create_sessionmaker(engine)
     await engine.dispose()
 

@@ -17,10 +17,21 @@ from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from api_support import CLIENT_IP, NOW, ClientFactory, SourceFactory, WebhookSource
+from api_support import (
+    APP_ORIGIN,
+    BASE_URL,
+    CLIENT_IP,
+    JWT_SECRET,
+    NOW,
+    ClientFactory,
+    MutableClock,
+    SourceFactory,
+    WebhookSource,
+)
 from clearsoc_api.app import ApiDeps, create_app
 from clearsoc_api.routers.webhook import WebhookSettings
 from clearsoc_api.security.ratelimit import RateLimitRule
+from clearsoc_api.security.settings import ApiLimits, AuthSettings
 from clearsoc_connectors.webhook import create_webhook_source
 from clearsoc_shared.crypto import CredentialCipher
 from connectors_support import create_organization
@@ -42,24 +53,48 @@ def webhook_settings() -> WebhookSettings:
     )
 
 
+@pytest.fixture
+def auth_settings() -> AuthSettings:
+    # Débit des routes d'auth large par défaut : seuls les tests de débit le resserrent.
+    return AuthSettings(
+        jwt_secret=JWT_SECRET,
+        app_origin=APP_ORIGIN,
+        auth_ip_limit=RateLimitRule(limit=10_000, window_seconds=60),
+    )
+
+
+@pytest.fixture
+def clock() -> MutableClock:
+    """Horloge du serveur (secondes depuis l'epoch), que les tests font avancer."""
+    return MutableClock(float(NOW))
+
+
 AppFactory = Callable[..., FastAPI]
+WIDE = RateLimitRule(limit=100_000, window_seconds=60)
 
 
 @pytest.fixture
 def make_app(
-    app_sessions: async_sessionmaker[AsyncSession],
+    api_sessions: async_sessionmaker[AsyncSession],
     redis: aioredis.Redis,
     cipher: CredentialCipher,
     webhook_settings: WebhookSettings,
+    auth_settings: AuthSettings,
+    clock: MutableClock,
 ) -> AppFactory:
-    def factory(**overrides: object) -> FastAPI:
+    def factory(
+        *, auth: AuthSettings | None = None, limits: ApiLimits | None = None, **overrides: object
+    ) -> FastAPI:
         settings = dataclasses.replace(webhook_settings, **overrides)  # type: ignore[arg-type]
         deps = ApiDeps(
-            sessions=app_sessions,
+            sessions=api_sessions,
             redis=redis,
             cipher=cipher,
+            auth=auth or auth_settings,
             webhook=settings,
-            clock=lambda: float(NOW),
+            # Débit par utilisateur large par défaut : seuls les tests de débit le resserrent.
+            limits=limits or ApiLimits(user_reads=WIDE, user_writes=WIDE),
+            clock=clock,
         )
         return create_app(deps)
 
@@ -73,7 +108,11 @@ async def make_client(make_app: AppFactory) -> AsyncIterator[ClientFactory]:
 
     async def factory(ip: str = CLIENT_IP, app: FastAPI | None = None) -> httpx.AsyncClient:
         transport = httpx.ASGITransport(app=app or make_app(), client=(ip, 51000))
-        client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
+        # HTTPS : les cookies `Secure` ne repartent que sur une connexion chiffrée. Origin : celle
+        # du front, comme un navigateur sur l'application (les tests CSRF la changent).
+        client = httpx.AsyncClient(
+            transport=transport, base_url=BASE_URL, headers={"Origin": APP_ORIGIN}
+        )
         clients.append(client)
         return client
 
@@ -89,15 +128,15 @@ async def client(make_client: ClientFactory) -> httpx.AsyncClient:
 
 @pytest.fixture
 def make_source(
-    app_sessions: async_sessionmaker[AsyncSession], cipher: CredentialCipher
+    api_sessions: async_sessionmaker[AsyncSession], cipher: CredentialCipher
 ) -> SourceFactory:
     async def factory(
         organization_id: uuid.UUID | None = None,
         field_mapping: dict[str, str] | None = None,
     ) -> WebhookSource:
-        org_id = organization_id or await create_organization(app_sessions)
+        org_id = organization_id or await create_organization(api_sessions)
         created = await create_webhook_source(
-            app_sessions,
+            api_sessions,
             cipher,
             org_id,
             name="Alertes Grafana",
