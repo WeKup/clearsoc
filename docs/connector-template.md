@@ -1,6 +1,7 @@
 # Ajouter un connecteur
 
-> Premier jet (étape 2.5). Version finale à l'étape 3.2, après GitHub et AWS.
+> Premier jet (étape 2.5), complété à l'étape 3.1 (GitHub). Version finale à l'étape 3.2, après AWS.
+> Exemple complet : `clearsoc_connectors/github.py` et ses tests.
 
 Un connecteur fait trois choses : **s'authentifier, récupérer des événements, les traduire en OCSF**. Tout le reste (retry, limite de débit, reprise du backfill, statut de la source, écriture en base, publication, déduplication, corrélation, UI) est fourni par le socle. S'il faut toucher aux agents pour ajouter une source, c'est que le connecteur fait trop.
 
@@ -46,7 +47,8 @@ class AcmeConnector(BaseConnector):
 | Situation | Lever | Effet |
 |---|---|---|
 | Timeout, 5xx, limite de débit de la source | `TransientError(message, retry_after=…)` | Retry avec backoff exponentiel et gigue (`RETRY`), `retry_after` respecté jusqu'à 15 min |
-| Credential révoquée, droits retirés, fonctionnalité absente du plan | `PermanentError(message)` | Pas de retry, source en `error` |
+| Credential révoquée, droits retirés, fonctionnalité **indispensable** absente | `PermanentError(message)` | Pas de retry, source en `error` |
+| Fonctionnalité **facultative** absente de l'offre ou du jeton (secret scanning sans Secret Protection, journal d'audit hors Enterprise) | `await self.report_feature(nom, available=False, message=…)`, puis passer au flux suivant | La source reste `online` ; le message est publié dans `ApiSource.notice` (`feature_notice`) ; les autres flux continuent. Il disparaît dès que la fonctionnalité répond (`available=True`) |
 | Bug | (rien) | Source en `error` avec un message générique, l'exception remonte |
 
 Le message est **montré à l'utilisateur** et stocké dans `sources.error` : il doit dire quoi faire (« Le jeton a expiré. Créez-en un nouveau avec le scope `security_events`. »). Il ne doit **jamais** contenir de secret, d'URL signée ni de réponse brute de l'API. Le texte d'une exception non prévue n'est jamais stocké ni logué, seulement son type.
@@ -64,9 +66,14 @@ Remplir le sous-ensemble de `clearsoc_shared/ocsf.py` et rien d'autre (tout cham
 | `message` | Une phrase lisible, tronquée par le schéma. |
 | `actor`, `src_endpoint`, `resource` | Qui, d'où, sur quoi. Ces champs alimentent la corrélation entre sources. |
 | `finding` | Titre, types, CVSS, CVE pour les vulnérabilités et secrets. |
+| `vulnerabilities[].cve.uid` | **La CVE, toujours ici** quand la source la donne (champ structuré, jamais extraite d'un titre), et la même dans `finding.cve_uids` (lue par les templates). |
 | `metadata` | `service`, `product`, et **`original_event_id`** (indispensable à la déduplication). |
 
-Le payload brut est conservé tel quel dans `raw_events.payload` (borné : profondeur 6, 64 clés par objet, 256 Ko). Rien de ce qui n'est pas mappé n'est interprété.
+Le payload brut est conservé dans `raw_events.payload` (borné : profondeur 6, 64 clés par objet, 256 Ko). Une réponse d'API dépasse vite ces bornes (l'objet `repository` de GitHub a plus de 64 clés) : le connecteur la **réduit aux champs qu'il utilise** avant de la confier au socle (`raw_record` de GitHub), en nettoie les textes et y **masque tout secret** (un secret détecté n'entre jamais en clair dans le payload). Rien de ce qui n'est pas mappé n'est interprété.
+
+**Une alerte fermée** (corrigée, ignorée, résolue) reste une information : pas de `cvss_score`, pas de type `secret-exposed`, `severity_id = 1`, `activity_id = 3` (Close). Sinon les règles la traiteraient comme une alerte ouverte.
+
+**Textes** : `finding.title` et `message` en français, construits à partir des champs structurés. Un titre en anglais de la source (résumé d'un avis GHSA, nom d'un type de secret) n'est pas repris.
 
 Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit être nécessaire en aval. Si une règle a besoin d'une information, elle doit exister dans l'OCSF.
 
@@ -84,7 +91,9 @@ Les agents ne lisent que l'OCSF : **aucune logique propre à la source** ne doit
 
 Un événement qui ne correspond à aucune règle devient une alerte `info`. Une vulnérabilité sans `cvss_score` reste `info` : ne pas inventer de score.
 
-**Ce qui relie deux alertes en un incident** (Analyst, `correlation.py`) : la même IP source, la même ressource (`resource.uid`, sinon `resource.name`) ou la même credential (`finding.credential_uid` d'un secret exposé, `actor.credential_uid` d'un appel), sur 15 minutes. Pour que la clé exposée et son usage se rejoignent, le connecteur doit donner **le même identifiant des deux côtés** (l'ID de la clé d'accès, jamais son secret). L'identifiant n'est stocké qu'en empreinte salée par organisation.
+**Identifiant d'une credential** : au moment où la valeur COMPLÈTE est lue, avant tout masquage, `protect_credential(valeur, self.context.entity_salt)` (`clearsoc_shared/fingerprint.py`) donne `masked` → `credential_uid` (affichage) et `fingerprint` → `credential_fingerprint` (corrélation, HMAC-SHA256 salé par organisation). La valeur complète n'est ensuite conservée nulle part. Un masque seul ne corrèle jamais (deux clés peuvent le partager) : sans valeur complète, pas d'empreinte, pas de corrélation. GitHub (3.1) le fait pour le secret détecté ; AWS (3.2) le fera pour `accessKeyId`, et la même clé donnera la même empreinte des deux côtés.
+
+**Ce qui relie deux alertes en un incident** (Analyst, `correlation.py`) : la même IP source, la même ressource (`resource.uid`, sinon `resource.name`) ou la même credential (`finding.credential_fingerprint` d'un secret exposé, `actor.credential_fingerprint` d'un appel), sur 15 minutes. Pour que la clé exposée et son usage se rejoignent, le connecteur doit empreinter **le même identifiant des deux côtés** (l'ID complet de la clé d'accès, jamais son secret), avec `protect_credential`. Seule l'empreinte salée par organisation est conservée.
 
 **Ce qui place une attaque sur la carte** (Analyst, D-16) : une alerte critique ou warning, avec une IP source publique, dont le type se lit dans l'OCSF. Échec d'authentification (`class_uid = 3002`, `status_id = 2`) ou R-BRUTEFORCE → brute force ; `finding.types` contenant `recon` → scan, `ddos` → DDoS, `api-abuse` → abus d'API. L'origine vient de `src_endpoint.geo` si le connecteur la connaît, sinon de la géolocalisation locale (3.3). La cible est la région de la source (`sources.region`, table `clearsoc_shared/regions.py`).
 
@@ -93,7 +102,8 @@ Un événement qui ne correspond à aucune règle devient une alerte `info`. Une
 | Champ OCSF | Ce qu'il permet d'écrire | Exemple de source |
 |---|---|---|
 | `finding.title` | Le constat de la source, cité, et le titre de l'incident. **En français** quand le connecteur connaît le type de finding (types GuardDuty, secret scanning) ; tel quel pour un avis de sécurité (titre GHSA). | « Clé d'accès AWS exposée dans un commit public » |
-| `finding.credential_uid` | Le secret exposé, toujours affiché masqué (`AKIA••••MPLE`). Le connecteur le masque lui-même s'il s'agit du secret entier ; les templates masquent de toute façon. Son préfixe donne le type de secret et les gestes de révocation (`clearsoc_shared/credentials.py`). | ID de la clé d'accès |
+| `finding.credential_uid` | Le secret exposé, **masqué par le connecteur** (`AKIA••••MPLE`, `protect_credential`). Son préfixe donne le type de secret et les gestes de révocation (`clearsoc_shared/credentials.py`). Ne sert pas à corréler. | ID de la clé d'accès |
+| `finding.credential_fingerprint`, `actor.credential_fingerprint` | Rien à l'écran : la corrélation entre une clé exposée et son usage. Empreinte salée de la valeur complète (`protect_credential`). | secret de l'alerte, `accessKeyId` |
 | `finding.validity` | `active` ou `inactive`, si la source vérifie le secret. Sans lui, aucun texte ne dit qu'un secret est valide. | `validity` du secret scanning |
 | `finding.file_path`, `finding.commit_uid` | Où le secret ou la dépendance a été trouvé : « dans le fichier config/.env (commit a3f9c1e) ». | emplacement de l'alerte, manifeste Dependabot |
 | `resource.visibility` | `public`, `private`, `internal` : la raison « le dépôt est public ». | visibilité du dépôt |
@@ -111,7 +121,7 @@ Chaque connecteur couvre au moins 5 types d'événements, chacun avec son `event
 
 ## 6. Tests attendus
 
-Aucun appel réseau en test : réponses enregistrées (respx pour HTTP, `Stubber` pour boto3). Tests réels facultatifs sous un marqueur (`-m live_<service>`).
+Aucun appel réseau en test : réponses enregistrées (`httpx.MockTransport` pour HTTP, comme `github_support.FakeGithub` ; `Stubber` pour boto3). Tests réels facultatifs sous un marqueur (`-m live_<service>`).
 
 - [ ] `normalize` : un test par type d'événement, contre sa fixture (champs OCSF exacts).
 - [ ] Un événement malformé est écarté sans arrêter la synchronisation.
@@ -122,12 +132,16 @@ Aucun appel réseau en test : réponses enregistrées (respx pour HTTP, `Stubber
 - [ ] Hôte hors liste blanche refusé.
 - [ ] Aucun secret dans les logs ni dans `sources.error` (capture des logs).
 - [ ] Le registre accepte la classe (`check_connector`) et `describe_connectors()` publie ses permissions.
+- [ ] Contrat OCSF sur chaque événement produit (relu à l'identique par `parse_ocsf`) et classification attendue par les règles du Triage.
+- [ ] Propriétés (Hypothesis) : pour une réponse quelconque, `normalize` refuse (`ValueError`) ou produit un événement valide, sans aucun secret planté en clair.
+- [ ] Fonctionnalité facultative absente : source `online`, message dans `notice`, les autres flux lus.
+- [ ] Limite de débit de la source (`Retry-After`, en-têtes propres à la source) bornée et respectée.
 
 ## 7. Ce qu'on ne fait jamais dans un connecteur
 
 - Écrire dans `raw_events` ou publier sur Redis directement : **tout passe par `ingest()`** (un test d'architecture le vérifie).
 - Prendre l'organisation ailleurs que dans `context.source`.
-- Suivre une URL lue dans un événement (SSRF).
+- Suivre une URL lue dans un événement ou une réponse (SSRF), y compris un en-tête `Link` de pagination : n'en garder que le curseur et reconstruire l'URL. Vérifier l'hôte de chaque requête avant d'y ajouter la credential, ne suivre aucune redirection, borner délais, taille de réponse et nombre de pages.
 - Lancer un sous-processus.
 - Garder des credentials en clair hors de `context.credentials`, ou les loguer.
 

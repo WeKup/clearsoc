@@ -1,0 +1,8 @@
+{
+  "organization": {"login": "acme-corp", "id": 9919, "url": "https://api.github.com/orgs/acme-corp", "name": "Acme", "type": "Organization"},
+  "bad_credentials": {"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest", "status": "401"},
+  "plan": {"message": "Advanced Security must be enabled for this repository to use this feature.", "documentation_url": "https://docs.github.com/rest/secret-scanning", "status": "403"},
+  "not_found": {"message": "Not Found", "documentation_url": "https://docs.github.com/rest", "status": "404"},
+  "rate_limit": {"message": "API rate limit exceeded for user ID 4242.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api", "status": "403"},
+  "dependabot_disabled": {"message": "Dependabot alerts are disabled for this organization.", "documentation_url": "https://docs.github.com/rest/dependabot/alerts", "status": "422"}
+}

@@ -34,7 +34,7 @@ import logging
 import random
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -164,6 +164,9 @@ class ConnectorContext:
     sessions: async_sessionmaker[AsyncSession]
     redis: aioredis.Redis
     credentials: dict[str, Any] = field(default_factory=dict, repr=False)
+    # Sel des empreintes de credentials de l'organisation (0007), lu par le rôle des agents :
+    # le connecteur calcule l'empreinte d'une valeur complète avant de la masquer.
+    entity_salt: str | None = field(default=None, repr=False)
     field_mapping: dict[str, Any] = field(default_factory=dict)
     sync_state: dict[str, Any] = field(default_factory=dict)
     clock: Callable[[], datetime] = _utcnow
@@ -381,6 +384,22 @@ class BaseConnector(ABC):
                 f"{self.SERVICE} reçoit ses événements, il ne les interroge pas"
             )
 
+    async def report_feature(
+        self, name: str, *, available: bool, message: str | None = None
+    ) -> None:
+        """Une fonctionnalité de la source est-elle disponible ? (offre, permission absente…)
+
+        Une fonctionnalité indisponible n'est pas une erreur de source : la source reste en
+        ligne, et `message` (actionnable, sans secret) est publié par `feature_notice`.
+        L'état n'est écrit que s'il change.
+        """
+        features = dict(self.context.sync_state.get(FEATURES_KEY) or {})
+        entry = {"available": available, "message": None if available else message}
+        if features.get(name) == entry:
+            return
+        features[name] = entry
+        await self._save_state(FEATURES_KEY, features)
+
     async def _save_state(self, key: str, value: dict[str, Any]) -> None:
         # Un seul poller par source (verrou du runner, 2.6) : lecture-modification-écriture sûre.
         self.context.sync_state = {**self.context.sync_state, key: value}
@@ -409,3 +428,27 @@ def _parse_time(value: object) -> datetime | None:
         return datetime.fromisoformat(value)
     except ValueError:
         return None
+
+
+# Clé de `sync_state` : fonctionnalités d'une source et leur disponibilité (D-12).
+FEATURES_KEY = "features"
+_MAX_NOTICE_LENGTH = 1_000
+
+
+def feature_notice(sync_state: Mapping[str, Any]) -> str | None:
+    """Messages des fonctionnalités indisponibles d'une source en ligne (`ApiSource.notice`).
+
+    L'état vient de la base : une forme inattendue ne donne aucun message, jamais une erreur.
+    """
+    features = sync_state.get(FEATURES_KEY)
+    if not isinstance(features, Mapping):
+        return None
+    messages: list[str] = []
+    for name in sorted(k for k in features if isinstance(k, str)):
+        entry = features[name]
+        if not isinstance(entry, Mapping) or entry.get("available") is not False:
+            continue
+        message = entry.get("message")
+        if isinstance(message, str) and 0 < len(message) <= _MAX_NOTICE_LENGTH:
+            messages.append(message)
+    return " ".join(dict.fromkeys(messages)) or None

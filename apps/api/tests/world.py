@@ -116,6 +116,7 @@ async def _tenant(
             await session.execute(select(Organization.entity_salt).where(Organization.id == org))
         ).scalar_one()
         aws = uuid.uuid4()
+        github = uuid.uuid4()
         hook = uuid.uuid4()
         await session.execute(
             insert(Source).values(
@@ -144,10 +145,22 @@ async def _tenant(
                         "last_sync_at": T0 - timedelta(minutes=3),
                         "credentials_encrypted": b"chiffre",
                     },
+                    {
+                        "id": github,
+                        "organization_id": org,
+                        "service": "github",
+                        "name": f"GitHub {tag}",
+                        "account": "acme-corp",
+                        "region": None,
+                        "status": "error",
+                        "error": "GitHub refuse le jeton : il a expiré ou a été révoqué.",
+                        "last_sync_at": T0 - timedelta(hours=5),
+                        "credentials_encrypted": b"chiffre",
+                    },
                 ]
             )
         )
-        tenant.sources += [aws, hook]
+        tenant.sources += [aws, hook, github]
         for n in range(incidents):
             number = 1000 + n
             incident_id = uuid.uuid4()

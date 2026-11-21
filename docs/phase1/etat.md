@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-10, étape 2.8 terminée (parties A, B et C : rôles, auth, endpoints, journal, métriques, SSE). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-21, étape 3.1 terminée (connecteur GitHub). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -8,7 +8,9 @@ Faites : 2.1 (Next 16), 2.2 (outillage uv, ruff, mypy strict, pre-commit, gitlea
 
 Faite aussi : **2.8** API (A rôles et auth, B endpoints et contrat, C journal atomique, métriques, SSE). Suite : 1 429 tests verts, 4 xfail (rappel RFC 5737), 2 désélectionnés (`live_*`). Rien n'est commité : découpage proposé en 3 commits dans le rapport de fin de 2.8.
 
-Reste : 3.1 GitHub · 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e · 3.8 Gemini.
+Faite aussi : **3.1** connecteur GitHub (Dependabot, secret scanning, journal d'audit), création d'une source GitHub par l'API et remplacement de son jeton (`PUT /sources/{id}/credentials`), `ApiSource.notice`, corrélation par empreinte salée calculée avant le masquage, `incidents.cve` (migration 0011). Suite : 1 684 tests verts, 4 xfail, 3 désélectionnés (`live_*`). Commité en un seul commit (3.1).
+
+Reste : 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
 
 ## Décisions qui comptent pour la suite
 
@@ -39,8 +41,22 @@ Reste : 3.1 GitHub · 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3
   - un 409 `invalid_transition` (statut déjà atteint, souvent par un collègue) = « déjà fait » : relire l'incident, ne pas afficher d'erreur ;
   - SSE : sur un événement, relire la ressource par l'API ; sur `reset`, tout recharger ; sur `session.ended`, rafraîchir la session puis se reconnecter ; relire `/attacks` sur `incident.created` (pas d'événement d'attaque) ;
   - `lastSyncAt` peut être `null` ; sérialiser le refresh entre onglets.
-- **3.1 / 3.2 connecteurs** :
-  - fournir la **CVE explicitement** dans l'événement normalisé (`vulnerabilities[].cve.uid`) : l'API la tire aujourd'hui du titre, faute de colonne ;
+- **3.1 GitHub, fait** (détails : decisions.md, « Étape 3.1 ») :
+  - `clearsoc_connectors/github.py` : contrôle du jeton (`GET /orgs/{org}`), puis Dependabot (socle : un refus = erreur de source), secret scanning et journal d'audit (facultatifs : un refus = fonctionnalité indisponible, source en ligne, autres flux continués) ;
+  - **fonctionnalité indisponible** : `BaseConnector.report_feature` → `sync_state.features` → `feature_notice` → `ApiSource.notice` (nouveau champ de `types.ts`) ;
+  - jeton fin (`github_pat_`) ou classique (`ghp_`, portées d'écriture refusées), chiffré par `insert_github_source`, jamais renvoyé ni logué ; `POST /sources` GitHub crée la source `syncing`, **l'API n'appelle jamais GitHub** ;
+  - un seul hôte, pas de redirection, `Link` jamais suivi (curseur seul), délais, 8 Mo, 40 pages par flux ;
+  - `raw_record` réduit chaque élément aux champs utilisés, nettoie les textes, masque les secrets ; le secret détecté n'est conservé que masqué (`secret_masked`) ;
+  - nouveau champ OCSF `vulnerabilities[].cve.uid` (absent quand vide), rempli avec `finding.cve_uids` ;
+  - alerte fermée = info (pas de CVSS, pas de `secret-exposed`) ; dépôt rendu public = `public-exposure` ;
+  - tests HTTP par `httpx.MockTransport` (`github_support.FakeGithub`) ; `-m live_github` avec `GITHUB_TOKEN` et `GITHUB_ORG`.
+- **Corrélation sur une credential (3.1, corrigé)** : `clearsoc_shared.fingerprint.protect_credential(valeur_complète, entity_salt)` AVANT tout masquage → `credential_uid` masqué (affichage) + `credential_fingerprint` (HMAC salé, seule clé de corrélation de l'Analyst). Un masque seul ne corrèle jamais. Le sel arrive dans `ConnectorContext.entity_salt` (lu par `load_connector`, rôle des agents).
+- **3.2 AWS, conditions venues de 3.1** :
+  - **`protect_credential(accessKeyId, self.context.entity_salt)`** pour `actor.credential_uid` / `actor.credential_fingerprint` : même empreinte que GitHub pour la même clé ;
+  - fonctionnalité facultative absente (GuardDuty non activé dans une région…) : `report_feature`, pas une erreur de source ;
+  - réduire les réponses aux champs utilisés avant `ingest()` (bornes du payload brut) ;
+- **3.1 / 3.2 connecteurs (contrat commun)** :
+  - fournir la **CVE explicitement** dans `vulnerabilities[].cve.uid` : l'Analyst la recopie dans `incidents.cve` (0011), que le feed lit (plus jamais le titre) ;
   - remplir les champs lus par les règles et les templates (tableaux de `connector-template.md`) : `finding.credential_uid`, `validity`, `file_path`, `commit_uid`, `package`, `resource.visibility`, `count` / `start_time` / `end_time`, `actor.credential_uid` ;
   - titres de finding **en français** pour les types connus ;
   - pour corréler une clé exposée et son usage, **le même identifiant des deux côtés** (ID de clé, jamais le secret) ;
@@ -48,10 +64,13 @@ Reste : 3.1 GitHub · 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3
 - **3.4 simulateur** :
   - les scénarios sont `scripts/scenarios/*.json` (OCSF, IP RFC 5737, géoloc fournie), à rejouer tels quels par `ingest()` en décalant les heures sur `anchor` ;
   - `night` = 2 critiques / 5 warnings / 2 sources sans incident, `quiet` = 0 incident (vérifié par le vrai pipeline dans `test_scenarios_pipeline.py`).
-- **3.8 Gemini** :
-  - `TextGenerator` (repli, disjoncteur, politique `allowed`) et `masking.py` sont prêts et testés ; `gemini.py` lève `NotImplementedError` et `LLM_PROVIDER=gemini` est refusé au démarrage, à lever à cette étape ;
-  - la sortie passe par `IncidentText` (même contrôle que les templates) et ne remplace jamais `title`, la sévérité ni le statut ;
-  - free tier : sources `is_demo` seulement.
+- **LLM (ex-3.8, hors Phase 1)** : `TextGenerator` (repli, disjoncteur, politique `allowed`) et `masking.py` sont prêts et testés ; `gemini.py` lève `NotImplementedError` et `LLM_PROVIDER=gemini` est refusé au démarrage. Les textes restent ceux des templates.
+- **3.4 simulateur, condition venue de 3.1** : charger les scénarios avec `load_scenario(name, salt=<entity_salt de l'organisation de démo>)` : l'ID complet du JSON passe par `protect_credential`, comme une réponse de source.
+- **3.5 front, conditions venues de 3.1** :
+  - afficher `notice` sur une source `online` (sans état d'erreur), en texte secondaire ;
+  - formulaire GitHub : organisation + jeton à granularité fine en lecture seule, avec la liste des permissions de `GET /connectors` ; le jeton n'est jamais réaffiché ;
+  - remplacer le jeton : `PUT /sources/{id}/credentials` `{token}` → `{source}` (`syncing`), le jeton n'est jamais réaffiché ;
+  - lien proxy : `trust_env=False` (proxy d'entreprise ignoré) est une limite assumée, à dire dans l'aide du formulaire.
 
 ## Pièges connus
 
@@ -73,3 +92,6 @@ Reste : 3.1 GitHub · 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3
 - **Annulation et nettoyage** : dans un générateur de `StreamingResponse`, un `await` du `finally` doit être protégé (`anyio.CancelScope(shield=True)`), sinon il est annulé lui aussi.
 - **gitleaks** : binaire du hook pre-commit (`~/.cache/pre-commit/*/golangenv-default/bin/gitleaks.exe`) ; scanner une copie des fichiers du dépôt (`git ls-files -co --exclude-standard`), pas le dossier entier (`.venv`, `node_modules`).
 - `uv` doit être dans le PATH pour le hook mypy de pre-commit.
+- **Jetons de test GitHub** : toujours assemblés à l'exécution (`github_support.FINE_GRAINED_TOKEN`), sinon gitleaks les signale dans le code.
+- **Heredoc dans l'outil Bash** : un texte français contenant `'` peut casser un heredoc ; écrire les fichiers avec l'outil d'écriture.
+- **Erreurs 422 d'une union discriminée** : le champ est nommé `body.<service>.<champ>` (`body.github.token`), et un champ inconnu `body.github.<inconnu>` (la clé reçue n'est pas recopiée).

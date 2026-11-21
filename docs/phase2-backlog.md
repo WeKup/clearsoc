@@ -3,6 +3,31 @@
 > Issu du relevé du 7 nov. 2026 (Reddit, Hacker News, avis PeerSpot et G2, rapports sur l'épuisement des analystes SOC).
 > Rien de tout cela ne s'ajoute pendant la Phase 1. Ces fonctionnalités se branchent sur des éléments déjà prévus (règles sur OCSF, étape de suppression du Triage, `incident_entities`), donc aucune refonte n'est nécessaire.
 
+## En tête de liste : Action GitHub ClearSOC (noté à l'étape 3.1, rien de codé)
+
+**Pourquoi.** Le secret scanning de GitHub n'est gratuit que sur les dépôts publics : sur un
+dépôt privé, il demande GitHub Secret Protection (payant, D-12). Le connecteur 3.1 le constate
+et affiche « indisponible avec votre offre GitHub ». L'Action comble ce trou sans rien coûter
+au client.
+
+**Quoi.** Une action GitHub fournie au client, lancée dans **sa** CI (à chaque `push` et
+planifiée), qui exécute des scanners open source et envoie les résultats au **webhook signé**
+de ClearSOC (2.5) :
+- **gitleaks** pour les secrets ;
+- **OSV-Scanner** pour les dépendances ;
+- un **scanner IaC** (Terraform, Kubernetes, Dockerfile) ;
+- des **vérifications externes** de ses propres domaines : TLS, DNS, en-têtes HTTP.
+
+**Exigences (sécurité de la chaîne d'approvisionnement).**
+- Toutes les actions et images utilisées **épinglées par SHA** (jamais par étiquette).
+- **Permissions minimales** : `permissions: contents: read`, rien d'autre.
+- **Aucun secret** hormis celui du webhook (`whsec_…`, dans les secrets du dépôt).
+- **Aucune interpolation d'entrée non fiable** dans une commande (`${{ github.event.* }}`,
+  noms de branche, titres) : passer par des variables d'environnement.
+- **Pas de `pull_request_target`** : une PR d'un fork ne doit jamais voir le secret.
+- Côté ClearSOC : les résultats arrivent par le webhook existant (signature, anti-rejeu,
+  bornes), un secret détecté y est masqué comme en 3.1 (4 + 4 caractères), jamais en clair.
+
 ## Douleurs relevées et réponses prévues
 
 | Douleur relevée | Fonctionnalité | Phase | S'appuie sur |
@@ -17,16 +42,18 @@
 
 ## Ordre de priorité (rapport effet sur coût)
 
-1. **Pièges** : quelques jours de travail, zéro faux positif, et la meilleure démo possible (planter une clé, l'utiliser, voir l'alerte en 30 secondes).
-2. **Facture anormale et silence suspect** : propres aux développeurs, absents des SOC abordables.
-3. **Vulnérabilités qui comptent** : prolonge le catalogue KEV déjà prévu.
-4. **Accès et départ** : renforce aussi l'export de preuves SOC 2.
-5. **« C'est normal », préavis d'activité, budget de réveils** : la réponse directe à la plainte la plus fréquente.
+1. **Action GitHub ClearSOC** (ci-dessus) : comble l'absence de secret scanning gratuit sur les dépôts privés, avec l'infrastructure de la Phase 1 (webhook signé).
+2. **Pièges** : quelques jours de travail, zéro faux positif, et la meilleure démo possible (planter une clé, l'utiliser, voir l'alerte en 30 secondes).
+3. **Facture anormale et silence suspect** : propres aux développeurs, absents des SOC abordables.
+4. **Vulnérabilités qui comptent** : prolonge le catalogue KEV déjà prévu.
+5. **Accès et départ** : renforce aussi l'export de preuves SOC 2.
+6. **« C'est normal », préavis d'activité, budget de réveils** : la réponse directe à la plainte la plus fréquente.
 
 ## Où chaque fonctionnalité se branche
 
 | Fonctionnalité | Emplacement |
 |---|---|
+| Action GitHub ClearSOC | Dépôt séparé de l'action ; réception par `routers/webhook.py` et `clearsoc_connectors/webhook.py` (mapping) |
 | Pièges | `packages/connectors/` (source interne `canary`), règle `R-CANARY-USED` dans `agents/rules.py` |
 | Facture anormale | `packages/connectors/aws.py` (lecture du coût), règle dans `agents/rules.py` |
 | Silence suspect | `agents/poller.py`, règle « aucun événement depuis X » |

@@ -211,3 +211,44 @@ async def test_activity_is_paginated(world: World) -> None:
             break
     assert len(seen) == len(set(seen)) == 5
     assert seen == sorted(seen, key=int, reverse=True)
+
+
+# --- CVE du feed : la colonne dédiée, jamais le titre (3.1) ---------------------------------
+
+
+async def test_feed_reads_the_cve_column_never_the_title(
+    world: World, seed_sessions: Sessions
+) -> None:
+    first, second = world.a.incidents[0], world.a.incidents[1]
+    async with seed_sessions() as session, session.begin():
+        await session.execute(
+            text(
+                "UPDATE incidents SET title = 'CVE-2099-0001 citée dans un titre', cve = NULL"
+                " WHERE organization_id = :o AND number = :n"
+            ),
+            {"o": world.a.org_id, "n": int(first.removeprefix("inc-"))},
+        )
+        await session.execute(
+            text(
+                "UPDATE incidents SET cve = 'CVE-2023-4863'"
+                " WHERE organization_id = :o AND number = :n"
+            ),
+            {"o": world.a.org_id, "n": int(second.removeprefix("inc-"))},
+        )
+    items = {i["id"]: i for i in (await world.a.client.get(f"{PREFIX}/incidents")).json()["items"]}
+    assert "cve" not in items[first]
+    assert items[second]["cve"] == "CVE-2023-4863"
+
+
+@pytest.mark.parametrize("bad", ["CVE-23-4863", "cve-2023-4863", "CVE-2023-486", "CVE-2023-4863 x"])
+async def test_the_database_refuses_a_malformed_cve(
+    bad: str, world: World, seed_sessions: Sessions
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    with pytest.raises(IntegrityError):
+        async with seed_sessions() as session, session.begin():
+            await session.execute(
+                text("UPDATE incidents SET cve = :c WHERE organization_id = :o"),
+                {"c": bad, "o": world.a.org_id},
+            )

@@ -1,20 +1,28 @@
-"""Sources : liste, création (webhook en Phase 2.8), reconnexion, rotation du secret ; catalogue.
+"""Sources : liste, création (webhook en 2.8, GitHub en 3.1), reconnexion, rotation du
+secret ; catalogue.
 
 Le secret d'un webhook n'est renvoyé qu'à la création et à la rotation, dans une réponse
-`no-store` (toute l'API l'est), et jamais écrit dans un log ni dans le journal. Les
-credentials d'une source ne sont jamais relues par l'API (0008) : `SOURCE_COLUMNS` n'en
-contient pas.
+`no-store` (toute l'API l'est), et jamais écrit dans un log ni dans le journal. Le jeton
+GitHub n'est JAMAIS renvoyé : il est chiffré à la création, et l'API ne l'appelle pas (le
+poller des agents fait la première synchronisation). Les credentials d'une source ne sont
+jamais relues par l'API (0008) : `SOURCE_COLUMNS` n'en contient pas.
 """
 
 import uuid
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Path, Request
 from fastapi.responses import JSONResponse
-from pydantic import Field, StringConstraints
+from pydantic import Field, SecretStr, StringConstraints
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clearsoc_connectors.base import feature_notice
+from clearsoc_connectors.github import (
+    GithubCredentials,
+    InvalidGithubCredentials,
+    insert_github_source,
+)
 from clearsoc_connectors.registry import UnknownConnector, connector_class, describe_connectors
 from clearsoc_connectors.webhook import (
     InvalidFieldMapping,
@@ -23,7 +31,7 @@ from clearsoc_connectors.webhook import (
 )
 from clearsoc_db.models import Source
 from clearsoc_db.tenancy import tenant_session
-from clearsoc_shared.enums import OrganizationAction, SourceStatus
+from clearsoc_shared.enums import OrganizationAction, Service, SourceStatus
 
 from ..deps import (
     CsrfPrincipal,
@@ -37,6 +45,9 @@ from ..errors import ApiError, conflict, invalid_request, not_found
 from ..schemas import Name, StrictModel, iso
 from ..services import journal
 from ..services.realtime import mutation
+
+if TYPE_CHECKING:
+    from ..app import ApiDeps
 
 router = APIRouter(dependencies=[Depends(user_rate_limit), Depends(query_whitelist())])
 
@@ -52,6 +63,7 @@ SOURCE_COLUMNS = (
     Source.status,
     Source.last_sync_at,
     Source.error,
+    Source.sync_state,
 )
 
 MappingPath = Annotated[str, StringConstraints(max_length=256)]
@@ -69,15 +81,36 @@ class WebhookSourceBody(StrictModel):
     ) = None
 
 
-class PolledSourceBody(StrictModel):
-    """AWS (3.2), GitHub (3.1), GCP (D-13) : reconnus, refusés tant que leur connecteur n'est
-    pas disponible. Leurs credentials auront chacun leur schéma strict à leur étape."""
+class GithubSourceBody(StrictModel):
+    """L'organisation suivie et un jeton personnel en lecture seule (3.1).
 
-    service: Literal["aws", "github", "gcp"]
+    Le jeton est un `SecretStr` : il n'apparaît dans aucun `repr` ni message de validation.
+    Son format est vérifié par `GithubCredentials.parse`, sans jamais être recopié.
+    """
+
+    service: Literal["github"]
+    name: Name
+    organization: Annotated[str, StringConstraints(min_length=1, max_length=39)]
+    token: Annotated[SecretStr, Field(min_length=1, max_length=300)]
+
+
+class ReplaceCredentialsBody(StrictModel):
+    """Nouveau jeton d'une source GitHub. L'organisation suivie ne change pas (`account`)."""
+
+    token: Annotated[SecretStr, Field(min_length=1, max_length=300)]
+
+
+class PolledSourceBody(StrictModel):
+    """AWS (3.2), GCP (D-13) : reconnus, refusés tant que leur connecteur n'est pas
+    disponible. Leurs credentials auront chacun leur schéma strict à leur étape."""
+
+    service: Literal["aws", "gcp"]
     name: Name
 
 
-CreateSourceBody = Annotated[WebhookSourceBody | PolledSourceBody, Field(discriminator="service")]
+CreateSourceBody = Annotated[
+    WebhookSourceBody | GithubSourceBody | PolledSourceBody, Field(discriminator="service")
+]
 
 
 def present_source(row: Any) -> dict[str, Any]:
@@ -91,6 +124,10 @@ def present_source(row: Any) -> dict[str, Any]:
     }
     if row.error:
         item["error"] = row.error
+    # Source en ligne dont une fonctionnalité manque (offre GitHub, permission) : D-12.
+    notice = feature_notice(row.sync_state or {})
+    if notice:
+        item["notice"] = notice
     return item
 
 
@@ -134,9 +171,11 @@ async def create_source(
         available = connector_class(body.service).AVAILABLE
     except UnknownConnector:
         available = False
-    if not isinstance(body, WebhookSourceBody) or not available:
+    if isinstance(body, PolledSourceBody) or not available:
         raise ApiError(422, "connector_unavailable")
     deps = api_deps(request)
+    if isinstance(body, GithubSourceBody):
+        return await _create_github_source(body, deps, principal)
     async with mutation(deps, principal.organization_id) as session:
         try:
             created = await insert_webhook_source(
@@ -165,6 +204,29 @@ async def create_source(
             },
         },
     )
+
+
+async def _create_github_source(
+    body: GithubSourceBody, deps: "ApiDeps", principal: Principal
+) -> Any:
+    try:
+        credentials = GithubCredentials.parse(
+            {"organization": body.organization, "token": body.token.get_secret_value()}
+        )
+    except InvalidGithubCredentials as exc:
+        raise invalid_request(f"body.github.{exc.field}") from None
+    async with mutation(deps, principal.organization_id) as session:
+        source_id = await insert_github_source(
+            session,
+            deps.cipher,
+            principal.organization_id,
+            name=body.name,
+            credentials=credentials,
+            created_by=principal.user_id,
+        )
+        await _journal(session, principal, OrganizationAction.SOURCE_CREATED, source_id, "github")
+        source = present_source(await _source(session, principal.organization_id, source_id))
+    return JSONResponse(status_code=201, content={"source": source})
 
 
 @router.post("/sources/{id}/reconnect")
@@ -200,6 +262,64 @@ async def reconnect(
             wanted,
             None,
             from_status=current,
+        )
+        return {"source": present_source(await _source(session, principal.organization_id, wanted))}
+
+
+@router.put("/sources/{id}/credentials")
+async def replace_credentials(
+    source_id: Annotated[str, Path(alias="id")],
+    body: Annotated[ReplaceCredentialsBody, Body()],
+    request: Request,
+    principal: CsrfPrincipal,
+) -> Any:
+    """Remplace le jeton d'une source GitHub (révoqué, expiré, ou par précaution).
+
+    Le nouveau jeton est chiffré et écrase l'ancien dans la même ligne ; la source repasse
+    `syncing`, son erreur est effacée, et c'est le poller des agents qui le validera au
+    prochain cycle (l'API n'appelle jamais GitHub). Ni l'ancien ni le nouveau jeton
+    n'apparaissent dans la réponse, le journal ou les logs. Source absente, d'une autre
+    organisation, désactivée ou qui n'est pas GitHub : 404 identique.
+    """
+    wanted = parse_source_id(source_id)
+    deps = api_deps(request)
+    async with mutation(deps, principal.organization_id) as session:
+        current = (
+            await session.execute(
+                select(Source.status, Source.account)
+                .where(
+                    Source.organization_id == principal.organization_id,
+                    Source.id == wanted,
+                    Source.enabled.is_(True),
+                    Source.service == Service.GITHUB.value,
+                )
+                .with_for_update()
+            )
+        ).one_or_none()
+        if current is None:
+            raise not_found()
+        try:
+            credentials = GithubCredentials.parse(
+                {"organization": current.account, "token": body.token.get_secret_value()}
+            )
+        except InvalidGithubCredentials as exc:
+            raise invalid_request(f"body.{exc.field}") from None
+        await session.execute(
+            update(Source)
+            .where(Source.organization_id == principal.organization_id, Source.id == wanted)
+            .values(
+                credentials_encrypted=deps.cipher.encrypt_credentials(credentials.to_json()),
+                status=SourceStatus.SYNCING.value,
+                error=None,
+            )
+        )
+        await _journal(
+            session,
+            principal,
+            OrganizationAction.SOURCE_CREDENTIALS_REPLACED,
+            wanted,
+            "github",
+            from_status=current.status,
         )
         return {"source": present_source(await _source(session, principal.organization_id, wanted))}
 

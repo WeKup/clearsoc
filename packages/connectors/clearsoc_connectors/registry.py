@@ -12,15 +12,17 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 import redis.asyncio as aioredis
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from clearsoc_db.models import Source
+from clearsoc_db.models import Organization, Source
 from clearsoc_db.tenancy import tenant_session
 from clearsoc_shared.crypto import CredentialCipher
 from clearsoc_shared.enums import Service
 
 from .base import BaseConnector, ConnectorContext, ConnectorMode, Permission
 from .gcp import GcpConnector
+from .github import GithubConnector
 from .ingest import SourceRef
 from .webhook import WebhookConnector
 
@@ -48,8 +50,9 @@ def check_connector(cls: type[BaseConnector]) -> None:
 
 _CONNECTORS: Mapping[Service, type[BaseConnector]] = MappingProxyType(
     {
-        # GitHub (3.1) et AWS (3.2) s'ajoutent ici.
+        # AWS (3.2) s'ajoute ici.
         Service.WEBHOOK: WebhookConnector,
+        Service.GITHUB: GithubConnector,
         Service.GCP: GcpConnector,
     }
 )
@@ -102,6 +105,11 @@ async def load_connector(
     """Instancie le connecteur d'une source active, credentials déchiffrées (poller, 2.6)."""
     async with tenant_session(sessions, organization_id) as session:
         source = await session.get(Source, source_id)
+        salt = (
+            await session.execute(
+                select(Organization.entity_salt).where(Organization.id == organization_id)
+            )
+        ).scalar_one_or_none()
     if source is None or not source.enabled or source.is_demo:
         raise LookupError("source introuvable, désactivée ou de démo")
     cls = connector_class(source.service)
@@ -117,6 +125,7 @@ async def load_connector(
         sessions=sessions,
         redis=redis,
         credentials=credentials,
+        entity_salt=salt,
         field_mapping=dict(source.field_mapping),
         sync_state=dict(source.sync_state),
     )

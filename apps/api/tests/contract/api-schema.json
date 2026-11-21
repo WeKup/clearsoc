@@ -321,7 +321,7 @@
       "description": "Élément du feed (`GET /incidents`, `/dashboard`, `/search`).",
       "properties": {
         "cve": {
-          "pattern": "^CVE-\\d{4}-\\d{4,7}$",
+          "pattern": "^CVE-\\d{4}-\\d{4,19}$",
           "type": "string"
         },
         "detectedAt": {
@@ -357,7 +357,7 @@
       "description": "`GET /incidents/{id}` : forme plate de la spec, plus `status` (D-8).",
       "properties": {
         "cve": {
-          "pattern": "^CVE-\\d{4}-\\d{4,7}$",
+          "pattern": "^CVE-\\d{4}-\\d{4,19}$",
           "type": "string"
         },
         "detectedAt": {
@@ -981,6 +981,10 @@
         "name": {
           "type": "string"
         },
+        "notice": {
+          "description": "Source en ligne dont une fonctionnalité est indisponible (offre GitHub, permission absente) : message actionnable, à afficher sans état d'erreur.",
+          "type": "string"
+        },
         "service": {
           "$ref": "#/definitions/ApiService"
         },
@@ -995,6 +999,19 @@
         "account",
         "status",
         "lastSyncAt"
+      ],
+      "type": "object"
+    },
+    "ApiSourceCredentialsReplaced": {
+      "additionalProperties": false,
+      "description": "`PUT /sources/{id}/credentials` : le jeton n'est jamais renvoyé.",
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/ApiSource"
+        }
+      },
+      "required": [
+        "source"
       ],
       "type": "object"
     },

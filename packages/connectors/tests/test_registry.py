@@ -28,7 +28,7 @@ from clearsoc_shared.ocsf import OcsfEvent
 
 def test_catalogue_lists_every_connector_with_its_permissions() -> None:
     catalogue = {info.service: info for info in describe_connectors()}
-    assert set(catalogue) == {Service.WEBHOOK, Service.GCP}
+    assert set(catalogue) == {Service.WEBHOOK, Service.GCP, Service.GITHUB}
 
     webhook = catalogue[Service.WEBHOOK]
     assert (webhook.mode, webhook.available, webhook.permissions) == ("push", True, ())

@@ -11,7 +11,7 @@ Dans la réponse, chaque jeton est remplacé par :
 Un jeton que le masquage n'a pas émis (`KEY_9` inventé par le modèle) rend la réponse invalide :
 `unmask` lève `UnknownTokenError`, et le texte `template` prend le relais.
 
-Utilisé à l'étape 3.8 par le provider Gemini ; testé dès maintenant.
+Prêt pour un fournisseur LLM (non implémenté en Phase 1, axe d'amélioration) ; testé dès maintenant.
 """
 
 import ipaddress

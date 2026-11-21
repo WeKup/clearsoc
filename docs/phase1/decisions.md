@@ -479,7 +479,7 @@ Le tableau « ce que lisent les templates » est dans `docs/connector-template.m
 - `organizations.entity_salt` : 64 caractères aléatoires par organisation, tirés à la création (`gen_random_uuid`, natif). La même clé dans deux organisations donne deux empreintes sans rapport. Le rôle applicatif ne peut pas modifier le sel (testé).
 - Sources des identifiants : `finding.credential_uid` (secret exposé) et `actor.credential_uid` (clé utilisée). La corrélation garde ses garanties : même organisation (filtre explicite et RLS, testé aussi en superuser avec un sel forcé identique), même chaîne, 15 minutes (bornes testées), jamais un incident résolu. Une autre clé ne corrèle pas.
 - L'affichage reste masqué (`AKIA••••MPLE`), lu dans l'événement.
-- Contrat pour les connecteurs (3.1, 3.2) : **le même identifiant des deux côtés** (l'ID de la clé d'accès, jamais le secret). Une valeur masquée ne corrèle qu'avec la même valeur masquée.
+- Contrat pour les connecteurs (3.1, 3.2) : **le même identifiant des deux côtés** (l'ID de la clé d'accès, jamais le secret). Une valeur masquée ne corrèle qu'avec la même valeur masquée. **Remplacé en 3.1** : empreinte de la valeur complète calculée par le connecteur avant le masquage, un masque ne corrèle plus jamais (voir « 3.1 — Corrections »).
 - Conséquences sur les scénarios. `exposed-key` donne **un** incident critique à deux alertes. Dans `night`, la clé exposée et la lecture massive du bucket se rejoignent (l'histoire d'inc-4821) ; pour garder 2 critiques et 5 à surveiller, `night` gagne un brute force SSH suivi d'une connexion réussie sur le bastion (02:20 → 02:25 UTC, hors de la fenêtre de 15 min de l'alerte regreSSHion de 01:04, qui vise la même machine).
 - La limite « clé exposée puis utilisée = deux incidents » de la section précédente est donc levée.
 
@@ -889,3 +889,175 @@ Les 41 succès comprennent les **36 tests de transaction** : la partie B écriva
 - **Horloges** : le journal est daté par la base, et les fenêtres des métriques et de `viewed` par l'application. En production, c'est la même machine.
 - **`viewed` après un vidage de Redis** : au plus une ligne de plus dans l'heure.
 - **Reprise prudente** : une position antérieure au premier événement conservé donne `reset`, même si rien ne manquait vraiment (cas limite).
+
+## Étape 3.1 — Connecteur GitHub (2026-11-21)
+
+### Changements de cadrage (Maxime, avant l'étape)
+
+- **3.8 Gemini supprimée** : la Phase 1 s'arrête à 3.7. `LLMProvider` reste tel quel (`gemini.py`, `anthropic.py` lèvent `NotImplementedError`).
+- CVE dans `vulnerabilities[].cve.uid` ; titres en français ; offre GitHub insuffisante = état clair, jamais une erreur opaque, et les autres flux continuent.
+
+### Tests écrits avant le code
+
+Fixtures, tests et un **squelette vide** (toutes les fonctions lèvent `NotImplementedError`) d'abord :
+- sans Docker (normalisation, API, propriétés, `feature_notice`, registre, OCSF) : **179 échecs**. Les seuls nouveaux tests qui passaient déjà sont deux refus OCSF (`vulnerabilities` invalide), vrais par construction puisqu'un champ inconnu était déjà refusé ;
+- avec Docker (`test_github_sync.py`, `test_sources.py` côté GitHub) : **12 échecs et 6 erreurs** ; les 7 succès sont les cas webhook et GCP existants.
+
+### Ce que lit le connecteur (`clearsoc_connectors/github.py`)
+
+| Flux | Endpoint | Offre GitHub | Refus 403 / 404 / 422 |
+|---|---|---|---|
+| Dependabot (socle, D-12) | `GET /orgs/{org}/dependabot/alerts` | toutes | **erreur de source** (`DEPENDABOT_FORBIDDEN`, `ORGANIZATION_UNREACHABLE`, `DEPENDABOT_DISABLED`) |
+| Secret scanning | `GET /orgs/{org}/secret-scanning/alerts` | dépôts publics, ou privés avec Secret Protection | **fonctionnalité indisponible** (`SECRET_SCANNING_UNAVAILABLE`), source en ligne |
+| Journal d'audit | `GET /orgs/{org}/audit-log` | Enterprise Cloud | **fonctionnalité indisponible** (`AUDIT_LOG_UNAVAILABLE`), source en ligne |
+
+- **Une requête par page**, toutes par `fetch_page` : le socle applique à chacune la limite de débit et les reprises. Ordre : `GET /orgs/{org}` (jeton accepté, organisation visible, portées d'un jeton classique), puis les trois flux. Curseur JSON `{"feed", "after" | "page", "pages"}`, validé à la relecture : un curseur abîmé fait repartir du début (contrôle du jeton), il n'est jamais cru.
+- **Backfill** : alertes Dependabot et secret scanning **ouvertes**, quel que soit leur âge (l'exposition actuelle), et journal d'audit des 90 derniers jours. **Poll** : tri par mise à jour décroissante, arrêt dès qu'on passe sous `since` (la page suivante n'est pas demandée).
+- **Limite de débit côté client** : 20 appels par minute, soit 1 200 par heure, sous le quota du journal d'audit (1 750/h) et de l'API (5 000/h). Côté GitHub : `Retry-After`, puis `X-RateLimit-Remaining: 0` + `X-RateLimit-Reset`, attente bornée entre 1 s et 1 h, 60 s par défaut sur un 429 sans en-tête. Au-delà de 15 min (socle), le cycle s'arrête, la source passe en erreur `RATE_LIMITED`, et le poller la reprend avec son backoff exponentiel.
+- **Fonctionnalité indisponible** : `BaseConnector.report_feature(nom, available, message)` écrit `sync_state.features` (seulement s'il change) ; `feature_notice(sync_state)` rassemble les messages ; l'API les publie dans **`ApiSource.notice`** (ajout à `types.ts`, schéma régénéré). La source reste `online`, `error` vide. Le message disparaît dès que le flux répond.
+
+### Jeton
+
+- **Accepté** : jeton personnel à granularité fine (`github_pat_…`, recommandé) ou classique (`ghp_…`). **Refusé** : jeton d'application (`ghs_`, expire en 1 h), toute autre forme, un retour à la ligne (injection d'en-tête). Organisation : login GitHub (1 à 39 caractères, ni `/` ni `.`).
+- **Permissions demandées** (`REQUIRED_PERMISSIONS`, publiées par `GET /connectors`) : Dependabot alerts, Secret scanning alerts, Metadata (imposée par GitHub), Administration de l'organisation (facultative, pour le journal d'audit ; elle donne aussi la lecture des réglages de l'organisation, c'est dit). Toutes en lecture.
+- **`validate_permissions`** : jeton, organisation, une requête `per_page=1` par flux. Jeton classique : `X-OAuth-Scopes` lu, toute portée hors `security_events`, `read:org`, `read:audit_log` est **refusée** (`TOKEN_TOO_BROAD`, et rien n'est lu chez le client). Une portée de forme inconnue n'est pas recopiée (« portée illisible »). **Risque R-3, dit dans le rapport** : les droits d'un jeton à granularité fine ne sont pas lisibles par l'API ; `security_events` (classique) permet aussi de modifier les alertes de code scanning.
+- **Stockage** : chiffré (`{"v":1,"read":{"organization","token"}}`, MultiFernet) par `insert_github_source`, dans la transaction de l'API qui écrit aussi `source_created`. Source créée `syncing` : **l'API n'appelle jamais GitHub**, le poller des agents (rôle `clearsoc_agents`) fait le premier backfill.
+- **Jamais renvoyé, jamais logué, jamais dans une erreur** : `SecretStr` dans le corps de la requête, `repr` masqué (`GithubCredentials`, `ConnectorContext`), messages d'erreur constants, 422 qui nomme le champ (`body.github.token`) sans la valeur. Testé par capture DEBUG de tous les loggers (httpx compris), à l'API et dans le poller, et en base (seul le chiffré y est).
+- Le jeton n'est ajouté à la requête **qu'après** la vérification de l'hôte.
+
+### SSRF et bornes
+
+- Un seul hôte, `https://api.github.com` (port par défaut, sans `user@`), vérifié avant chaque envoi. `follow_redirects=False` : une redirection est une réponse inattendue. `trust_env=False` : ni proxy ni certificats tirés de l'environnement.
+- **`Link` de pagination** : jamais appelé. On n'en lit que `after` (ou `page`), après avoir vérifié le schéma, l'hôte exact, le chemin du même flux (`/orgs/{org}/…` ou `/organizations/{id}/…`) et l'unicité du paramètre ; l'URL est reconstruite. Autre hôte, autre port, `http`, `user@`, double `after`, en-tête de 10 Ko : ignorés (testé).
+- Délais : 5 s pour la connexion, 20 s pour la lecture. Réponse : 8 Mo au plus, `Content-Length` vérifié avant lecture, taille contrôlée pendant la lecture. 100 éléments par page au plus, **40 pages par flux** et par synchronisation (2 000 alertes ; au-delà, journalisé et repris au cycle suivant).
+- JSON strict : `application/json` exigé, UTF-8 ; clé dupliquée, `NaN`, imbrication extrême refusés (`MALFORMED_RESPONSE`, transitoire). Un élément qui n'est pas un objet est écarté par `normalize` et compté, la synchronisation continue.
+
+### Données de GitHub : non fiables
+
+- `raw_record` réduit chaque élément aux **champs utilisés** (liste par flux). L'objet `repository` complet (plus de 64 clés) ne passerait pas les bornes du payload brut, et rien d'inutile n'est conservé : ni résumé ni description d'avis, ni commentaire de rejet.
+- Chaque texte : caractères de contrôle, de format (inversions de sens), demi-surrogates, usage privé et séparateurs de ligne retirés ; **secrets reconnus masqués sur le texte entier, puis** troncature (un secret coupé échapperait au masquage) ; bornes OCSF ensuite.
+- **Secret détecté** : remplacé dans le payload par `secret_masked` = `mask_secret` (4 premiers et 4 derniers caractères). La valeur en clair ne sort jamais de `raw_record` : ni payload, ni OCSF, ni Redis, ni logs (testé en base et sur le flux). Elle est lue (pas de `hide_secret=true`) uniquement pour calculer ce masque.
+
+### Mapping OCSF
+
+| `event_type` | Classe | Sévérité | Triage |
+|---|---|---|---|
+| `github.dependabot_alert.open` | Vulnerability Finding 2002, Create | celle de l'avis (low 2 … critical 5) ; CVSS v3, sinon v4 (0 = pas de score) | R-VULN-CRITICAL ou R-VULN-HIGH ; info sans score |
+| `github.dependabot_alert.fixed` / `.dismissed` | 2002, **Close**, **sans CVSS** | 1 | info |
+| `github.secret_scanning_alert.open` | Detection Finding 2004, `secret-exposed` | 5 si `validity = active`, sinon 4 | R-SECRET-EXPOSED (critique) |
+| `github.secret_scanning_alert.resolved` | 2004, Close, **sans** `secret-exposed` | 1 | info |
+| `github.audit_log.repo_made_public` | 2004, `public-exposure`, visibilité `public` | 3 | R-PUBLIC-EXPOSURE (attention) |
+| `github.audit_log.<catégorie>` | API Activity 6003, activité tirée du verbe (create, destroy…) | 1 | info |
+
+- **CVE** : `security_advisory.cve_id` seulement, dans `vulnerabilities[].cve.uid` (**nouveau champ OCSF** `Vulnerability { cve { uid } }`, absent quand vide pour ne pas changer la forme stockée) et dans `finding.cve_uids`. Un `CVE-…` écrit dans un résumé n'est jamais retenu (testé). Sans CVE, l'avis est nommé par son GHSA.
+- **Titres et messages en français**, construits à partir des champs structurés : « Vulnérabilité CVE-2023-4863 dans sharp », « Clé d'accès AWS exposée dans le dépôt acme-corp/web-app », « Dépôt acme-corp/infra rendu public ». Le libellé du secret vient de `clearsoc_shared/credentials.py` (préfixe du masque), jamais de `secret_type_display_name`. Aucun mot anglais des fixtures n'apparaît (testé).
+- `resource` : le dépôt (`uid` = identifiant numérique, `visibility` depuis `visibility` ou `private`). `finding` : paquet et version corrigée, manifeste, fichier et commit du secret, `credential_uid` masqué, `validity` (`unknown` → absent).
+- `original_event_id` : `dependabot:{repo_id}:{n}:{état}`, `secret_scanning:{repo_id}:{n}:{état}`, `audit_log:{_document_id}`. L'ouverture et la fermeture d'une même alerte sont deux événements distincts.
+- Journal d'audit : `actor_ip` validée (sinon absente), code pays ISO seulement (le nom en anglais n'est pas repris ; le nom français viendra de la géolocalisation, 3.3). `metadata.product` : « Dependabot », « Secret scanning », « Journal d'audit ».
+
+### API
+
+- `POST /sources` `{service: "github", name, organization, token}` → 201 `{source}` (statut `syncing`, `account` = organisation), **sans** le jeton. Journal `source_created` avec `service: github`. `aws` et `gcp` restent en 422 `connector_unavailable`.
+- `GET /sources` : `notice` quand une fonctionnalité manque. `types.ts` : `ApiSource.notice?: string` ; `api-schema.json` régénéré (commande de `test_contract.py`), `api-schema.sha256` mis à jour.
+- Dépendance : `httpx` (0.28) passe en dépendance d'exécution de `clearsoc-connectors` (elle n'était qu'en dev). Tests HTTP par `httpx.MockTransport` (pas de respx : aucune dépendance de plus).
+
+### Tests
+
+- `test_github_normalize.py` : un test par type d'événement (champs OCSF exacts), contrat OCSF sur chaque fixture, classification par les vraies règles du Triage, CVE, secrets jamais en clair, valeurs hostiles, éléments malformés.
+- `test_github_properties.py` (Hypothesis) : réponses mutées et valeurs JSON quelconques → refus ou événement relu à l'identique, sans secret planté ; tout secret stocké masqué (8 caractères au plus).
+- `test_github_api.py` : 401, 403 (offre, droit, limite), 404, 422, 429, 5xx, réseau, redirection, taille, JSON malformé, pagination (curseur, reprise, borne, `Link` hostile), limite de débit, droits du jeton, jeton absent des logs et des messages.
+- `test_github_sync.py` (Docker) : vrai poller (verrou, backfill puis poll), `ingest()`, chiffrement, aucun secret en base ni sur le flux, jeton révoqué → `error` + `TOKEN_REJECTED`, secret scanning absent → `online` + notice, élément malformé écarté.
+- `apps/api/tests/test_sources.py` : création GitHub, jeton jamais renvoyé ni logué, 422 sans écho, `notice`.
+- `test_github_live.py` (`-m live_github`, désélectionné par défaut) : vraie API avec `GITHUB_TOKEN` et `GITHUB_ORG`.
+- **Suite complète** (après les corrections ci-dessous) : 1 684 tests verts, 4 xfail (rappel RFC 5737), 3 désélectionnés (`live_*`). ruff, mypy strict, gitleaks (aucune fuite) et pip-audit (aucune vulnérabilité connue) passent.
+
+### Limites restantes après 3.1
+
+- ~~Pas de remplacement du jeton~~ : levée, `PUT /sources/{id}/credentials` (corrections ci-dessous). Pas de suppression de source en Phase 1.
+- ~~Corrélation sur un identifiant masqué~~ : refusée par Maxime, remplacée par l'empreinte salée calculée avant le masquage (corrections ci-dessous).
+- **Jetons à granularité fine sur les endpoints d'organisation** : la documentation consultée ne liste explicitement les permissions fines que pour les endpoints par dépôt. Le connecteur suppose que les endpoints d'organisation les acceptent : **à confirmer par `-m live_github`** avant la démo.
+- **422 de Dependabot** lu comme « alertes désactivées » : la documentation l'associe aussi à une validation ou une limite de débit. `Retry-After` reste prioritaire, mais le message peut être inexact.
+- **`trust_env=False`** : un client derrière un proxy d'entreprise ne passera pas. **Limite assumée** (voir point 6 ci-dessous) : c'est aussi une protection SSRF.
+- **Volume** : 40 pages de 50 alertes par flux et par cycle. Le backfill des alertes ouvertes s'arrête à 2 000 par flux (journalisé).
+- ~~L'API lit encore la CVE dans le titre~~ : levée, colonne `incidents.cve` (corrections ci-dessous).
+
+### 3.1 — Corrections de Maxime avant le commit (2026-11-21)
+
+**Tests d'abord, encore.** Tests écrits, puis lancés contre un module `fingerprint` vide
+(`NotImplementedError`) et sans route ni colonne : **62 échecs** (empreinte, OCSF, corrélation de
+l'Analyst, connecteur, poller, remplacement du jeton, IDOR, contrat, journal dans la transaction,
+CVE en base et dans le feed). Avec le code : tous verts.
+
+**1. Corrélation par empreinte salée calculée AVANT le masquage** (remplace la corrélation sur
+l'identifiant masqué, refusée : `AKIA` est un préfixe commun, il ne reste que 4 caractères
+discriminants, deux clés différentes peuvent partager `AKIA••••MPLE`).
+- `clearsoc_shared/fingerprint.py` : `protect_credential(valeur_complète, sel)` donne le masque
+  4 + 4 (`credential_uid`, affichage) et `hmac-sha256:` + HMAC-SHA256(sel de l'organisation,
+  valeur) (`credential_fingerprint`, corrélation). C'est la même formule que
+  `incident_has_credential` (0010, `btrim` compris). Le calcul est en Python : **aucune requête
+  SQL ne porte la valeur**, rien à journaliser côté base.
+- Nouveau champ OCSF `finding.credential_fingerprint` et `actor.credential_fingerprint`
+  (format `^hmac-sha256:[0-9a-f]{64}$`, toute autre valeur refusée).
+- **GitHub** : `raw_record(feed, item, salt)` lit le secret détecté une seule fois, en entier,
+  et n'en garde que `secret_masked` et `secret_fingerprint`. Le sel vient de
+  `ConnectorContext.entity_salt` (`repr` masqué), lu par `load_connector` avec le rôle des
+  agents (seul rôle qui lit `entity_salt` ; aucun rôle applicatif ne peut le modifier). Une
+  empreinte présente dans la réponse de GitHub n'est jamais reprise (liste blanche des champs).
+- **Valeur complète fournie par GitHub ?** Oui : la documentation de `GET
+  /orgs/{org}/secret-scanning/alerts` décrit `secret` comme « the secret that was detected »,
+  avec le paramètre `hide_secret` (défaut `false`) pour le cacher ; les fixtures le portent en
+  entier. Le connecteur n'envoie pas `hide_secret`. Si une valeur arrive incomplète (masquée par
+  `***`, `…`, `•`, ou de moins de 8 caractères), ou sans sel : **masque seul, aucune
+  corrélation** (testé). Pour une clé AWS, l'alerte de type `aws_access_key_id` porte l'ID de la
+  clé : c'est lui qui est empreinté.
+- **Analyst** : ne corrèle plus que sur `credential_fingerprint`. `credential_uid` (masqué) ne
+  corrèle jamais. L'Analyst ne lit plus le sel.
+- **Scénarios du simulateur** : le JSON garde l'ID complet de la documentation AWS
+  (`AKIAIOSFODNN7EXAMPLE`), comme une réponse de source ; `load_scenario(name, salt=…)` le fait
+  passer par `protect_credential` (masque + empreinte, la valeur complète disparaît) et ajoute
+  `vulnerabilities[].cve.uid`. Le rejeu en mémoire utilise `OFFLINE_SALT` ; le test de bout en
+  bout et le simulateur (3.4) le sel de l'organisation de démo. Textes et golden inchangés.
+- **3.2 AWS** : CloudTrail fournit l'ID de clé complet (`accessKeyId`). Le connecteur AWS
+  appellera `protect_credential(accessKeyId, entity_salt)` et produira **la même empreinte** que
+  GitHub pour la même clé, donc le même incident.
+- Tests : deux clés différentes au même masque ne sont pas corrélées (connecteur et Analyst) ;
+  un masque seul ne corrèle jamais ; la même clé vue par GitHub (vrai `raw_record` →
+  `normalize`) puis par une autre source donne un seul incident ; la valeur complète est absente
+  de `raw_events` (payload et OCSF), du flux Redis, des entités et des logs (capture DEBUG), et le
+  sel absent des logs.
+
+**2. Remplacement du jeton : `PUT /sources/{id}/credentials` `{token}`.**
+- Source GitHub active de l'organisation, sinon 404 identique (autre organisation, inexistante,
+  AWS, webhook). Ligne verrouillée (`FOR UPDATE`).
+- Nouveau jeton validé (même règle qu'à la création), chiffré, écrit **à la place** de l'ancien ;
+  source repassée `syncing`, erreur effacée. L'organisation suivie ne change pas (`account`).
+  **L'API n'appelle pas GitHub** : le poller valide au cycle suivant.
+- Journal `source_credentials_replaced` (`service`, `from` = statut précédent), jamais le jeton ;
+  réponse `{source}` (`ApiSourceCredentialsReplaced`, `no-store` comme toute l'API) ;
+  `SecretStr` ; 422 qui nomme le champ sans la valeur. Testé : chiffrement, ni l'ancien ni le
+  nouveau jeton dans la réponse, le journal, la liste ou les logs ; CSRF requis.
+- Couvert par l'IDOR (une source GitHub ajoutée au monde de test, index 2), le contrat et le
+  journal dans la transaction. Le tableau de bord du monde de test compte donc 3 sources.
+- **Limite** : l'ancien chiffré reste dans les pages de PostgreSQL jusqu'au VACUUM (il est
+  chiffré). Le backoff du poller est en mémoire : une source en échec depuis longtemps peut
+  attendre jusqu'à 1 h avant le nouvel essai.
+
+**3. CVE du feed : colonne `incidents.cve` (migration 0011).** Nullable, `CHECK` au format
+`^CVE-[0-9]{4}-[0-9]{4,19}$` (4 chiffres ou plus, borné). L'Analyst la remplit à la création depuis
+`vulnerabilities[].cve.uid` (sinon `finding.cve_uids`), et au premier rattachement qui en apporte
+une si elle est vide (`GRANT UPDATE (cve)` aux agents, figé dans `test_roles.py`). Le feed lit la
+colonne, **plus jamais le titre** (la regex sur le titre est supprimée). Le motif du schéma OCSF et
+de `types.ts` passe de `\d{4,7}` à `\d{4,19}` pour rester cohérent.
+
+**4. Jeton classique avec des droits d'écriture : refusé.** Le contrôle du jeton (`GET
+/orgs/{org}`, en tête de chaque synchronisation) lève `TOKEN_TOO_BROAD`, la source passe en
+erreur avec ce message, et rien n'est lu chez le client ; il n'y a pas de mode « accepté avec
+avertissement ».
+
+**5. `gemini.py`** : message neutre (« fournisseur Gemini non implémenté (axe
+d'amélioration) ») ; les mentions de l'étape 3.8 sont retirées des commentaires.
+
+**6. Proxy d'entreprise ignoré (`trust_env=False`) : limite assumée.** C'est aussi une
+protection SSRF : aucune variable d'environnement (`HTTPS_PROXY`, `SSL_CERT_FILE`…) ne peut
+détourner les appels du connecteur vers un autre hôte ou un autre certificat. Un client qui
+impose un proxy sortant ne pourra pas utiliser le connecteur tel quel.

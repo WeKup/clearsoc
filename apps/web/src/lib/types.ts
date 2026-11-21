@@ -96,7 +96,7 @@ export interface ApiIncident {
   title: string;
   detectedAt: ApiDateTime;
   source: ApiSourceRef;
-  /** @pattern ^CVE-\d{4}-\d{4,7}$ */
+  /** @pattern ^CVE-\d{4}-\d{4,19}$ */
   cve?: string;
   ip?: string;
 }
@@ -212,6 +212,11 @@ export interface ApiSource {
   /** `null` tant qu'aucune synchronisation n'a eu lieu. */
   lastSyncAt: ApiDateTime | null;
   error?: string;
+  /**
+   * Source en ligne dont une fonctionnalité est indisponible (offre GitHub, permission
+   * absente) : message actionnable, à afficher sans état d'erreur.
+   */
+  notice?: string;
 }
 
 /** Secret de signature d'un webhook : renvoyé une seule fois (création, rotation). */
@@ -227,6 +232,11 @@ export interface ApiCreatedSource {
   source: ApiSource;
   /** Présent pour une source webhook. */
   webhook?: ApiWebhookSecret;
+}
+
+/** `PUT /sources/{id}/credentials` : le jeton n'est jamais renvoyé. */
+export interface ApiSourceCredentialsReplaced {
+  source: ApiSource;
 }
 
 /** `POST /sources/{id}/reconnect` */

@@ -1,0 +1,38 @@
+[
+  {
+    "@timestamp": 1795228800000,
+    "_document_id": "b9mXq3AXyLpwNYdHbL1a2A",
+    "action": "repo.access",
+    "actor": "jdupont",
+    "actor_id": 8812,
+    "actor_ip": "203.0.113.42",
+    "actor_location": {"country_code": "NL", "country_name": "Netherlands"},
+    "org": "acme-corp",
+    "repo": "acme-corp/infra",
+    "visibility": "public",
+    "previous_visibility": "private",
+    "operation_type": "modify",
+    "created_at": 1795228800000
+  },
+  {
+    "@timestamp": 1795226400000,
+    "_document_id": "Qz7c1pLm0sXwK2rT9bVy4g",
+    "action": "org.add_member",
+    "actor": "maxime-acme",
+    "user": "ext-contractor",
+    "org": "acme-corp",
+    "operation_type": "create",
+    "created_at": 1795226400000
+  },
+  {
+    "@timestamp": 1795222800000,
+    "_document_id": "Lk2w8RtY6uIo0pAs3dFg5h",
+    "action": "repo.destroy",
+    "actor": "jdupont",
+    "actor_ip": "198.51.100.7",
+    "org": "acme-corp",
+    "repo": "acme-corp/old-landing",
+    "operation_type": "remove",
+    "created_at": 1795222800000
+  }
+]

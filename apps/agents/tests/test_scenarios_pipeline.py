@@ -9,6 +9,7 @@ S'ils divergent, l'aperçu relu ne serait plus ce que l'interface affichera.
 
 import pytest
 import redis.asyncio as aioredis
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from agents_support import (
@@ -40,11 +41,15 @@ async def test_pipeline_gives_the_previewed_texts(
 ) -> None:
     import uuid
 
-    scenario = load_scenario(name)
     org = uuid.uuid4()
     async with tenant_session(seed_sessions, org) as session:
         session.add(Organization(id=org, name="Org démo"))
         await session.flush()
+        salt = (
+            await session.execute(select(Organization.entity_salt).where(Organization.id == org))
+        ).scalar_one()
+    # Le même chemin que le simulateur : empreintes calculées avec le sel de l'organisation.
+    scenario = load_scenario(name, salt=salt)
     sources = {
         key: await add_source(
             seed_sessions,

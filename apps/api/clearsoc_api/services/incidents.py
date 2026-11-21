@@ -40,7 +40,6 @@ from . import journal
 from .cursor import CursorCodec, invalid_cursor
 
 _PUBLIC_ID = re.compile(r"inc-([1-9][0-9]{3,8})", re.ASCII)
-_CVE = re.compile(r"CVE-\d{4}-\d{4,7}", re.ASCII)
 _STEP_ID = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -107,6 +106,7 @@ def feed_select(organization_id: uuid.UUID) -> Select[Any]:
             Incident.title,
             Incident.status,
             Incident.created_at,
+            Incident.cve,
             func.coalesce(Source.service, _trigger(IncidentTimelineEvent.source_service)).label(
                 "source_service"
             ),
@@ -140,9 +140,9 @@ def present_feed(row: Any) -> dict[str, Any]:
         "detectedAt": iso(row.created_at),
         "source": source,
     }
-    cve = _CVE.search(row.title)
-    if cve:
-        item["cve"] = cve.group(0)
+    # La colonne dédiée (0011), remplie depuis le champ structuré : jamais le titre.
+    if row.cve:
+        item["cve"] = row.cve
     if row.ip:
         item["ip"] = row.ip
     return item

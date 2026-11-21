@@ -5,6 +5,7 @@ Le secret d'un webhook est montré UNE fois (à la création, puis à chaque rot
 `GET /sources`. Après une rotation, l'ancien secret est refusé immédiatement.
 """
 
+import json
 import logging
 from typing import Any
 
@@ -15,7 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api_support import NOW, ClientFactory
 from auth_support import PREFIX, csrf
+from clearsoc_shared.crypto import CredentialCipher
 from connectors_support import encode, signed_headers
+from github_support import CLASSIC_TOKEN, FINE_GRAINED_TOKEN
 from world import World, build_world
 
 pytestmark = pytest.mark.docker
@@ -90,7 +93,7 @@ async def test_webhook_source_is_created_with_its_secret_shown_once(
     [
         ({"service": "gcp", "name": "Projet"}, "connector_unavailable"),  # D-13
         ({"service": "aws", "name": "Prod"}, "connector_unavailable"),  # 3.2
-        ({"service": "github", "name": "Org"}, "connector_unavailable"),  # 3.1
+        ({"service": "github", "name": "Org"}, "invalid_request"),  # 3.1 : jeton requis
         ({"service": "azure", "name": "x"}, "invalid_request"),
         ({"service": "webhook", "name": "x", "fieldMapping": {"ip": "a..b"}}, "invalid_request"),
         ({"service": "webhook", "name": "x", "fieldMapping": {"user": "a"}}, "invalid_request"),
@@ -108,6 +111,231 @@ async def test_invalid_or_unavailable_sources_are_refused(
     assert response.json()["error"] == code
     assert (await client.get(SOURCES)).json() == before
     assert await _org_journal(seed_sessions, world) == []
+
+
+# --- GitHub (3.1) ---------------------------------------------------------------------------
+
+
+async def _create_github(client: httpx.AsyncClient, **body: Any) -> httpx.Response:
+    payload = {
+        "service": "github",
+        "name": "GitHub Acme",
+        "organization": "acme-corp",
+        "token": FINE_GRAINED_TOKEN,
+        **body,
+    }
+    return await client.post(SOURCES, json=payload, headers=csrf(client))
+
+
+async def _stored_credentials(seed: Sessions, source_id: str) -> bytes:
+    async with seed() as session:
+        stored = (
+            await session.execute(
+                text("SELECT credentials_encrypted FROM sources WHERE id = :id"), {"id": source_id}
+            )
+        ).scalar_one()
+    assert isinstance(stored, bytes)
+    return stored
+
+
+async def test_github_source_is_created_with_its_token_encrypted_and_never_returned(
+    world: World,
+    seed_sessions: Sessions,
+    cipher: CredentialCipher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    response = await _create_github(client)
+    assert response.status_code == 201, response.text
+    assert response.headers["cache-control"] == "no-store"
+    created = response.json()
+    assert set(created) == {"source"}
+    source = created["source"]
+    assert (source["service"], source["account"], source["status"]) == (
+        "github",
+        "acme-corp",
+        "syncing",
+    )
+    assert source["lastSyncAt"] is None
+
+    # Chiffré en base, déchiffrable avec la clé de l'application.
+    stored = await _stored_credentials(seed_sessions, source["id"])
+    assert FINE_GRAINED_TOKEN.encode() not in stored
+    assert cipher.read_credentials(stored) == {
+        "organization": "acme-corp",
+        "token": FINE_GRAINED_TOKEN,
+    }
+    # Jamais renvoyé, jamais journalisé, jamais dans les logs.
+    listing = await client.get(SOURCES)
+    journal = await _org_journal(seed_sessions, world)
+    assert [(r.action, str(r.subject_id)) for r in journal] == [("source_created", source["id"])]
+    everything = response.text + listing.text + str(journal) + caplog.text
+    assert FINE_GRAINED_TOKEN not in everything
+    assert FINE_GRAINED_TOKEN[11:] not in everything
+
+
+async def test_a_classic_token_is_accepted_at_creation(world: World) -> None:
+    response = await _create_github(world.a.client, token=CLASSIC_TOKEN)
+    assert response.status_code == 201, response.text
+    assert CLASSIC_TOKEN not in response.text
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"token": "not-a-token"}, "body.github.token"),
+        ({"token": FINE_GRAINED_TOKEN + "\r\nX-Evil: 1"}, "body.github.token"),
+        ({"token": "gh" + "s_" + "a" * 36}, "body.github.token"),
+        ({"token": "x" * 10_000}, "body.github.token"),
+        ({"token": 42}, "body.github.token"),
+        ({"organization": "evil.example"}, "body.github.organization"),
+        ({"organization": "acme/../users"}, "body.github.organization"),
+        ({"organization": ""}, "body.github.organization"),
+        ({"credentials": {"token": FINE_GRAINED_TOKEN}}, "body.github.<inconnu>"),
+    ],
+)
+async def test_invalid_github_credentials_are_refused_without_echo(
+    body: dict[str, Any],
+    field: str,
+    world: World,
+    seed_sessions: Sessions,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    before = (await client.get(SOURCES)).json()
+    response = await _create_github(client, **body)
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_request"
+    assert field in response.json()["fields"]
+    assert FINE_GRAINED_TOKEN not in response.text + caplog.text
+    assert "not-a-token" not in response.text
+    assert (await client.get(SOURCES)).json() == before
+    assert await _org_journal(seed_sessions, world) == []
+
+
+async def test_an_unavailable_feature_is_shown_as_a_notice_on_an_online_source(
+    world: World, seed_sessions: Sessions
+) -> None:
+    client = world.a.client
+    source = (await _create_github(client)).json()["source"]
+    message = "Secret scanning indisponible avec votre offre GitHub."
+    state = {
+        "features": {
+            "dependabot": {"available": True, "message": None},
+            "secret_scanning": {"available": False, "message": message},
+        }
+    }
+    async with seed_sessions() as session, session.begin():
+        await session.execute(
+            text(
+                "UPDATE sources SET status = 'online', sync_state = CAST(:s AS jsonb)"
+                " WHERE id = :id"
+            ),
+            {"s": json.dumps(state), "id": source["id"]},
+        )
+    listed = next(s for s in (await client.get(SOURCES)).json()["items"] if s["id"] == source["id"])
+    assert listed["status"] == "online"
+    assert listed["notice"] == message
+    assert "error" not in listed
+
+
+# --- Remplacement du jeton GitHub (3.1) -----------------------------------------------------
+
+NEW_TOKEN = FINE_GRAINED_TOKEN.replace("Zz9", "Yy8")
+
+
+async def test_github_token_is_replaced_encrypted_and_never_returned(
+    world: World,
+    seed_sessions: Sessions,
+    cipher: CredentialCipher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    created = (await _create_github(client)).json()["source"]
+    async with seed_sessions() as session, session.begin():
+        await session.execute(
+            text("UPDATE sources SET status = 'error', error = 'jeton refusé' WHERE id = :id"),
+            {"id": created["id"]},
+        )
+    old = await _stored_credentials(seed_sessions, created["id"])
+
+    response = await client.put(
+        f"{SOURCES}/{created['id']}/credentials", json={"token": NEW_TOKEN}, headers=csrf(client)
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "no-store"
+    source = response.json()["source"]
+    assert (source["status"], source["account"]) == ("syncing", "acme-corp")
+    assert "error" not in source
+
+    stored = await _stored_credentials(seed_sessions, created["id"])
+    assert stored != old
+    assert cipher.read_credentials(stored) == {"organization": "acme-corp", "token": NEW_TOKEN}
+    assert FINE_GRAINED_TOKEN not in str(cipher.read_credentials(stored))
+    journal = await _org_journal(seed_sessions, world)
+    assert [r.action for r in journal] == ["source_created", "source_credentials_replaced"]
+    assert journal[1].metadata == {"service": "github", "from": "error"}
+    everything = response.text + str(journal) + caplog.text + (await client.get(SOURCES)).text
+    for token in (FINE_GRAINED_TOKEN, NEW_TOKEN):
+        assert token not in everything
+        assert token[11:] not in everything
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"token": "not-a-token"}, "body.token"),
+        ({"token": NEW_TOKEN + "\r\nX-Evil: 1"}, "body.token"),
+        ({"token": 42}, "body.token"),
+        ({}, "body.token"),
+        ({"token": NEW_TOKEN, "organization": "evil-org"}, "body.<inconnu>"),
+    ],
+)
+async def test_an_invalid_replacement_token_changes_nothing(
+    body: dict[str, Any],
+    field: str,
+    world: World,
+    seed_sessions: Sessions,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    target = str(world.a.sources[2])
+    before = await _stored_credentials(seed_sessions, target)
+    response = await client.put(f"{SOURCES}/{target}/credentials", json=body, headers=csrf(client))
+    assert response.status_code == 422, response.text
+    assert response.json() == {"error": "invalid_request", "fields": [field]}
+    assert await _stored_credentials(seed_sessions, target) == before
+    assert await _org_journal(seed_sessions, world) == []
+    assert "not-a-token" not in response.text + caplog.text
+    assert NEW_TOKEN not in response.text + caplog.text
+
+
+@pytest.mark.parametrize("index", [0, 1])  # AWS, webhook : pas de jeton GitHub à remplacer
+async def test_only_a_github_source_has_a_token_to_replace(
+    index: int, world: World, seed_sessions: Sessions
+) -> None:
+    client = world.a.client
+    target = str(world.a.sources[index])
+    before = await _stored_credentials(seed_sessions, target)
+    response = await client.put(
+        f"{SOURCES}/{target}/credentials", json={"token": NEW_TOKEN}, headers=csrf(client)
+    )
+    assert response.status_code == 404
+    assert response.json() == {"error": "not_found"}
+    assert await _stored_credentials(seed_sessions, target) == before
+
+
+async def test_replacing_requires_the_csrf_token(world: World, seed_sessions: Sessions) -> None:
+    client = world.a.client
+    target = str(world.a.sources[2])
+    before = await _stored_credentials(seed_sessions, target)
+    response = await client.put(f"{SOURCES}/{target}/credentials", json={"token": NEW_TOKEN})
+    assert response.status_code == 403
+    assert await _stored_credentials(seed_sessions, target) == before
 
 
 async def test_list_shows_the_organization_sources_without_secrets(world: World) -> None:

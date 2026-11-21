@@ -1,4 +1,4 @@
-"""Masquage avant envoi à un LLM et réinjection (garde-fou 5 de la spec, utilisé en 3.8)."""
+"""Masquage avant envoi à un LLM et réinjection (garde-fou 5 de la spec, futur fournisseur)."""
 
 import pytest
 

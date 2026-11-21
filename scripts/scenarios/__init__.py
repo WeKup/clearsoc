@@ -13,6 +13,13 @@ Un scénario est un fichier JSON de ce dossier (`night.json`…) :
 
 Les IP sont prises dans les blocs de documentation (RFC 5737) et la géolocalisation est fournie
 dans `src_endpoint.geo` : aucun scénario ne vise une vraie machine.
+
+Credentials : le fichier porte l'identifiant COMPLET (clé d'exemple de la documentation AWS),
+comme la réponse d'une vraie source. Au chargement, il passe par le même chemin qu'un
+connecteur (`clearsoc_shared.fingerprint.protect_credential`) : masque 4 + 4 dans
+`credential_uid`, empreinte salée dans `credential_fingerprint`, et la valeur complète
+disparaît. Le simulateur (3.4) charge avec le sel de l'organisation de démo ; l'aperçu et les
+tests en mémoire avec `OFFLINE_SALT`.
 """
 
 import copy
@@ -22,10 +29,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from clearsoc_shared.fingerprint import protect_credential
 from clearsoc_shared.ocsf import OcsfEvent, parse_ocsf
 
 SCENARIO_DIR = Path(__file__).parent
 SCENARIOS = ("night", "quiet", "ssh-bruteforce", "exposed-key", "mass-download", "cve-critical")
+# Sel des rejeux en mémoire (aperçu, tests golden) : sans effet sur les textes, seulement sur la
+# corrélation. Jamais celui d'une vraie organisation.
+OFFLINE_SALT = "offline"
 
 
 @dataclass(frozen=True)
@@ -79,7 +90,23 @@ def _expand(item: dict[str, Any]) -> list[dict[str, Any]]:
     return copies
 
 
-def load_scenario(name: str) -> Scenario:
+def _protect_credentials(event: dict[str, Any], salt: str) -> dict[str, Any]:
+    """Comme un connecteur : la valeur complète devient un masque et une empreinte salée."""
+    for part in ("finding", "actor"):
+        holder = event.get(part)
+        if isinstance(holder, dict) and isinstance(holder.get("credential_uid"), str):
+            identity = protect_credential(holder["credential_uid"], salt)
+            holder["credential_uid"] = identity.masked
+            if identity.fingerprint is not None:
+                holder["credential_fingerprint"] = identity.fingerprint
+    # La CVE dans son champ dédié, comme le fournit un connecteur (3.1).
+    finding = event.get("finding")
+    if isinstance(finding, dict) and finding.get("cve_uids") and "vulnerabilities" not in event:
+        event["vulnerabilities"] = [{"cve": {"uid": uid}} for uid in finding["cve_uids"]]
+    return event
+
+
+def load_scenario(name: str, *, salt: str = OFFLINE_SALT) -> Scenario:
     if name not in SCENARIOS:
         raise ValueError(f"scénario inconnu : {name} (possibles : {', '.join(SCENARIOS)})")
     data = json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))
@@ -95,7 +122,7 @@ def load_scenario(name: str) -> Scenario:
     }
     events = sorted(
         (
-            ScenarioEvent(sources[item["source"]], parse_ocsf(raw))
+            ScenarioEvent(sources[item["source"]], parse_ocsf(_protect_credentials(raw, salt)))
             for item in data["events"]
             for raw in _expand(item)
         ),

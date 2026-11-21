@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api_support import ClientFactory
 from auth_support import NOT_FOUND, PREFIX, csrf
+from github_support import FINE_GRAINED_TOKEN
 from world import Tenant, World, build_world, snapshot
 
 pytestmark = pytest.mark.docker
@@ -79,6 +80,10 @@ ITEM_CASES: dict[tuple[str, str], ItemCase] = {
     ),
     ("POST", "/sources/{id}/reconnect"): ItemCase("source"),
     ("POST", "/sources/{id}/rotate-secret"): ItemCase("source", own_index=1),
+    # Remplacement du jeton d'une source GitHub (3.1).
+    ("PUT", "/sources/{id}/credentials"): ItemCase(
+        "source", body={"token": FINE_GRAINED_TOKEN}, own_index=2
+    ),
 }
 
 LIST_CASES: dict[tuple[str, str], ListCase] = {

@@ -62,7 +62,6 @@ from clearsoc_db.models import (
     IncidentAlert,
     IncidentEntity,
     IncidentTimelineEvent,
-    Organization,
     RawEvent,
     Source,
 )
@@ -154,12 +153,12 @@ class AnalystAgent(BaseAgent):
                 return Analysis(linked)  # déjà traitée : rien à refaire, rien à notifier
             event, origin = await _load_event(session, org, alert.raw_event_id)
             source = await _load_source(session, org, alert.source_id)
-            entities = entities_of(event, _ip(alert), await _entity_salt(session, org))
+            entities = entities_of(event, _ip(alert))
             incident_id = await find_correlated_incident(
                 session, org, entities, alert.occurred_at, is_demo=source.is_demo
             )
             if incident_id is not None:
-                await _attach(session, org, incident_id, alert, source, entities, self.text)
+                await _attach(session, org, incident_id, alert, event, source, entities, self.text)
                 created = False
             elif alert.severity == Severity.INFO.value:
                 return Analysis(None)  # une info n'ouvre pas d'incident
@@ -237,11 +236,16 @@ async def _lock_organization(session: AsyncSession, org: uuid.UUID) -> None:
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
 
 
-async def _entity_salt(session: AsyncSession, org: uuid.UUID) -> str:
-    """Le sel des empreintes de credentials de l'organisation (0007)."""
-    return (
-        await session.execute(select(Organization.entity_salt).where(Organization.id == org))
-    ).scalar_one()
+def event_cve(event: OcsfEvent | None) -> str | None:
+    """La CVE de l'événement, dans ses champs structurés (`vulnerabilities[].cve.uid`, sinon
+    `finding.cve_uids`), jamais dans un titre. Recopiée sur l'incident (0011), lue par le feed."""
+    if event is None:
+        return None
+    if event.vulnerabilities:
+        return event.vulnerabilities[0].cve.uid
+    if event.finding is not None and event.finding.cve_uids:
+        return event.finding.cve_uids[0]
+    return None
 
 
 async def _load_event(
@@ -332,6 +336,7 @@ async def _create(
         last_seen=alert.last_occurred_at,
         trigger_source_id=alert.source_id,
         idempotency_key=f"alert:{alert.id}",
+        cve=event_cve(event),
     )
     session.add(incident)
     await session.flush()
@@ -347,6 +352,7 @@ async def _attach(
     org: uuid.UUID,
     incident_id: uuid.UUID,
     alert: Alert,
+    event: OcsfEvent | None,
     source: _SourceView,
     entities: list[Entity],
     text: TemplateProvider,
@@ -361,6 +367,8 @@ async def _attach(
     incident.last_seen = max(incident.last_seen, alert.last_occurred_at)
     if _RANK[alert.severity] > _RANK[incident.severity]:
         incident.severity = alert.severity
+    if incident.cve is None:
+        incident.cve = event_cve(event)
     await _link(session, org, incident_id, alert.id)
     await _insert_timeline(session, org, incident_id, alert, source, is_trigger=False)
     await _insert_entities(session, org, incident_id, entities)

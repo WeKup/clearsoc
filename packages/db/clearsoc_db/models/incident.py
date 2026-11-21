@@ -53,6 +53,7 @@ class Incident(TenantMixin, CreatedAtMixin, Base):
         enum_check("status", IncidentStatus),
         enum_check("origin", IncidentOrigin),
         enum_check("text_source", TextSource),
+        CheckConstraint(r"cve IS NULL OR cve ~ '^CVE-[0-9]{4}-[0-9]{4,19}$'", name="cve_format"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
@@ -79,6 +80,9 @@ class Incident(TenantMixin, CreatedAtMixin, Base):
     # Source de l'événement déclencheur : c'est elle que le feed affiche.
     trigger_source_id: Mapped[uuid.UUID | None]
     idempotency_key: Mapped[str | None] = mapped_column(Text)
+    # CVE de l'incident (0011), tirée du champ structuré de l'événement : le feed la lit ici,
+    # jamais dans le titre.
+    cve: Mapped[str | None] = mapped_column(Text)
     # Réservé à la recherche par similarité (phase 2) : rien n'est généré en Phase 1 (D-24).
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
 

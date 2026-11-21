@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api_support import ClientFactory
 from auth_support import PREFIX, csrf
+from github_support import FINE_GRAINED_TOKEN
 from world import ACCESS_KEY_ID, World, build_world
 
 pytestmark = pytest.mark.docker
@@ -97,6 +98,9 @@ CONTRACTS: dict[tuple[str, str], Contract] = {
     ),
     ("POST", "/sources/{id}/reconnect"): Contract("ApiSourceReconnect"),
     ("POST", "/sources/{id}/rotate-secret"): Contract("ApiWebhookSecret", own_index=1),
+    ("PUT", "/sources/{id}/credentials"): Contract(
+        "ApiSourceCredentialsReplaced", body={"token": FINE_GRAINED_TOKEN}, own_index=2
+    ),
     ("GET", "/attacks"): Contract("ApiAttacks", query={"period": "7d"}),
     ("GET", "/search"): Contract("ApiSearchResults", query={"q": "incident"}),
     ("GET", "/team"): Contract("ApiMemberList"),

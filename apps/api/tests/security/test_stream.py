@@ -462,7 +462,7 @@ async def test_a_disabled_source_is_not_announced(
     world: World, open_stream: Opener, redis: aioredis.Redis, seed_sessions: Sessions
 ) -> None:
     stream = await open_stream(access_token(world.a.client))
-    disabled, active = world.a.sources
+    disabled, active = world.a.sources[:2]
     async with seed_sessions() as session, session.begin():
         await session.execute(
             text("UPDATE sources SET enabled = false WHERE id = :s"), {"s": disabled}

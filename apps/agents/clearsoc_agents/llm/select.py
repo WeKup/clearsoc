@@ -10,7 +10,7 @@
   il ne laisse passer aucun appel. À l'échéance, un seul appel d'essai : succès → fermé,
   échec → rouvert.
 - **Politique de données** (`allowed`) : décide, incident par incident, si le provider peut
-  être appelé (par exemple : niveau gratuit de Gemini limité aux sources de démo, 3.8).
+  être appelé (par exemple : niveau gratuit d'un fournisseur limité aux sources de démo).
 """
 
 import asyncio

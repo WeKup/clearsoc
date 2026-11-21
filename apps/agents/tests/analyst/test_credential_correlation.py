@@ -1,8 +1,14 @@
-"""Corrélation sur l'identité d'une credential (0007) : empreinte salée, jamais en clair.
+"""Corrélation sur l'identité d'une credential (0007, revu en 3.1) : empreinte salée.
 
 Une clé exposée dans un dépôt puis utilisée depuis une adresse externe n'a ni IP ni ressource
 en commun avec son usage. L'Analyst les relie par une entité `credential` dont la valeur est
-`HMAC-SHA256(sel de l'organisation, identifiant)`.
+`HMAC-SHA256(sel de l'organisation, identifiant complet)`.
+
+Depuis 3.1, l'empreinte est calculée par le connecteur (ou le simulateur), sur la valeur
+complète, AVANT le masquage (`clearsoc_shared.fingerprint.protect_credential`) : l'événement
+porte `credential_uid` masqué (affichage) et `credential_fingerprint` (corrélation). L'Analyst
+ne corrèle que sur l'empreinte : un masque seul (`AKIA••••MPLE`, 4 caractères discriminants)
+ne corrèle jamais.
 
 Garanties testées : un seul incident pour la même clé (même organisation, 15 minutes),
 jamais entre organisations (avec et sans RLS), jamais vers un incident résolu, bornes de la
@@ -28,18 +34,22 @@ from agents_support import (
     rows_of,
 )
 from clearsoc_agents.analyst import AnalystAgent
-from clearsoc_agents.correlation import CORRELATION_WINDOW, credential_fingerprint
+from clearsoc_agents.correlation import CORRELATION_WINDOW
 from clearsoc_agents.triage import TriageAgent
+from clearsoc_connectors.github import Feed, normalize_record, raw_record
 from clearsoc_connectors.ingest import SourceRef
-from clearsoc_db.models import Incident, IncidentEntity, Organization
+from clearsoc_db.models import Incident, IncidentEntity, Organization, RawEvent
 from clearsoc_db.tenancy import tenant_session
 from clearsoc_queue.streams import Delivery, StreamMessage
+from clearsoc_shared.fingerprint import credential_fingerprint, protect_credential
 from clearsoc_shared.ocsf import OcsfEvent
+from github_support import fixture
 
 pytestmark = pytest.mark.docker
 
 Sessions = async_sessionmaker[AsyncSession]
 KEY = "AKIAIOSFODNN7EXAMPLE"
+SAME_MASK = "AKIAZZZZZZZZZZZZMPLE"  # une autre clé, au même masque AKIA••••MPLE
 minute = timedelta(minutes=1)
 second = timedelta(seconds=1)
 
@@ -48,7 +58,24 @@ def _d(message: StreamMessage, n: int = 1) -> Delivery:
     return Delivery(message, f"{n}-0", 1)
 
 
-def exposed(key: str = KEY, at: object = T0) -> OcsfEvent:
+def _identity(key: str, salt: str | None) -> dict[str, str]:
+    """Ce que fournit un connecteur : le masque, et l'empreinte si la valeur est complète."""
+    identity = protect_credential(key, salt)
+    found = {"credential_uid": identity.masked}
+    if identity.fingerprint:
+        found["credential_fingerprint"] = identity.fingerprint
+    return found
+
+
+async def _salt(sessions: Sessions, org: uuid.UUID) -> str:
+    async with tenant_session(sessions, org) as session:
+        salt: str = (
+            await session.execute(select(Organization.entity_salt).where(Organization.id == org))
+        ).scalar_one()
+    return salt
+
+
+def exposed(salt: str | None, key: str = KEY, at: object = T0) -> OcsfEvent:
     """Le secret dans un dépôt : ni IP, ressource = le dépôt."""
     return event(
         class_uid=2004,
@@ -58,12 +85,14 @@ def exposed(key: str = KEY, at: object = T0) -> OcsfEvent:
         time=at,
         message="Secret détecté",
         resource={"type": "repository", "name": "acme-corp/api-gateway", "uid": "R_1"},
-        finding={"title": "Clé exposée", "types": ["secret-exposed"], "credential_uid": key},
+        finding={"title": "Clé exposée", "types": ["secret-exposed"], **_identity(key, salt)},
         metadata={"service": "github", "original_event_id": uuid.uuid4().hex},
     )
 
 
-def used(key: str = KEY, at: object = T0 + 7 * minute, ip: str = "198.51.100.23") -> OcsfEvent:
+def used(
+    salt: str | None, key: str = KEY, at: object = T0 + 7 * minute, ip: str = "198.51.100.23"
+) -> OcsfEvent:
     """La même clé utilisée depuis une adresse externe : autre IP, autre ressource."""
     return event(
         class_uid=2004,
@@ -72,7 +101,7 @@ def used(key: str = KEY, at: object = T0 + 7 * minute, ip: str = "198.51.100.23"
         severity_id=4,
         time=at,
         message="Appel depuis une adresse malveillante",
-        actor={"user": "deploy-bot", "credential_uid": key},
+        actor={"user": "deploy-bot", **_identity(key, salt)},
         src_endpoint={"ip": ip},
         finding={"title": "Appel suspect"},
         metadata={"service": "aws", "original_event_id": uuid.uuid4().hex},
@@ -100,7 +129,10 @@ async def test_same_key_exposed_then_used_gives_one_critical_incident(
 ) -> None:
     repo = await create_org_with_source(seed_sessions, service="github", name="acme-corp")
     cloud = await add_source(seed_sessions, repo.organization_id, name="prod-eu-west-3")
-    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used())])
+    salt = await _salt(agent_sessions, repo.organization_id)
+    await _analyze(
+        triage, analyst, agent_sessions, redis, [(repo, exposed(salt)), (cloud, used(salt))]
+    )
 
     [incident] = await incidents_of(agent_sessions, repo.organization_id)
     assert (incident.alert_count, incident.severity) == (2, "critical")
@@ -116,22 +148,20 @@ async def test_the_key_is_stored_as_a_salted_fingerprint_only(
 ) -> None:
     repo = await create_org_with_source(seed_sessions, service="github")
     cloud = await add_source(seed_sessions, repo.organization_id)
-    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used())])
+    salt = await _salt(agent_sessions, repo.organization_id)
+    await _analyze(
+        triage, analyst, agent_sessions, redis, [(repo, exposed(salt)), (cloud, used(salt))]
+    )
 
     entities = await rows_of(agent_sessions, repo.organization_id, IncidentEntity)
     credentials = [e for e in entities if e.kind == "credential"]
     assert len(credentials) == 1  # vue deux fois, une seule entité
-    async with tenant_session(agent_sessions, repo.organization_id) as session:
-        salt = (
-            await session.execute(
-                select(Organization.entity_salt).where(Organization.id == repo.organization_id)
-            )
-        ).scalar_one()
     assert credentials[0].value == credential_fingerprint(salt, KEY)
     assert credentials[0].value.startswith("hmac-sha256:")
-    for e in entities:
-        assert KEY not in e.value
-        assert KEY[4:-4] not in e.value
+    raw = await rows_of(agent_sessions, repo.organization_id, RawEvent)
+    for stored in [e.value for e in entities] + [str(r.payload) + str(r.normalized) for r in raw]:
+        assert KEY not in stored
+        assert KEY[4:-4] not in stored
 
 
 async def test_the_database_refuses_a_credential_in_clear(
@@ -142,7 +172,8 @@ async def test_the_database_refuses_a_credential_in_clear(
     analyst: AnalystAgent,
 ) -> None:
     repo = await create_org_with_source(seed_sessions, service="github")
-    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed())])
+    salt = await _salt(agent_sessions, repo.organization_id)
+    await _analyze(triage, analyst, agent_sessions, redis, [(repo, exposed(salt))])
     [incident] = await incidents_of(agent_sessions, repo.organization_id)
     in_clear = IncidentEntity(
         organization_id=repo.organization_id,
@@ -187,7 +218,11 @@ async def test_same_key_in_two_organizations_never_correlates(
 ) -> None:
     a = await create_org_with_source(seed_sessions, "A", service="github")
     b = await create_org_with_source(seed_sessions, "B")
-    await _analyze(triage, analyst, agent_sessions, redis, [(a, exposed()), (b, used())])
+    pairs = [
+        (a, exposed(await _salt(agent_sessions, a.organization_id))),
+        (b, used(await _salt(agent_sessions, b.organization_id))),
+    ]
+    await _analyze(triage, analyst, agent_sessions, redis, pairs)
     assert len(await incidents_of(agent_sessions, a.organization_id)) == 1
     assert len(await incidents_of(agent_sessions, b.organization_id)) == 1
 
@@ -205,8 +240,10 @@ async def test_without_rls_the_code_still_filters_the_organization(
     b = await create_org_with_source(seed_sessions, "B")
     async with admin_sessions() as session, session.begin():
         await session.execute(update(Organization).values(entity_salt="sel-commun-" + "0" * 53))
+    shared_salt = "sel-commun-" + "0" * 53
     unguarded = AnalystAgent(admin_sessions, redis)
-    await _analyze(triage, unguarded, agent_sessions, redis, [(a, exposed()), (b, used())])
+    pairs = [(a, exposed(shared_salt)), (b, used(shared_salt))]
+    await _analyze(triage, unguarded, agent_sessions, redis, pairs)
     for org in (a.organization_id, b.organization_id):
         [incident] = await incidents_of(agent_sessions, org)
         assert incident.alert_count == 1
@@ -221,11 +258,12 @@ async def test_a_resolved_incident_is_never_joined(
 ) -> None:
     repo = await create_org_with_source(seed_sessions, service="github")
     cloud = await add_source(seed_sessions, repo.organization_id)
-    first = await make_alert(triage, agent_sessions, redis, repo, exposed())
+    salt = await _salt(agent_sessions, repo.organization_id)
+    first = await make_alert(triage, agent_sessions, redis, repo, exposed(salt))
     await analyst.process(_d(first))
     async with tenant_session(seed_sessions, repo.organization_id) as session:
         await session.execute(update(Incident).values(status="resolved"))
-    second = await make_alert(triage, agent_sessions, redis, cloud, used())
+    second = await make_alert(triage, agent_sessions, redis, cloud, used(salt))
     await analyst.process(_d(second, 2))
     assert len(await incidents_of(agent_sessions, repo.organization_id)) == 2
 
@@ -246,8 +284,13 @@ async def test_window_bounds(
 ) -> None:
     repo = await create_org_with_source(seed_sessions, service="github")
     cloud = await add_source(seed_sessions, repo.organization_id)
+    salt = await _salt(agent_sessions, repo.organization_id)
     await _analyze(
-        triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used(at=T0 + gap))]
+        triage,
+        analyst,
+        agent_sessions,
+        redis,
+        [(repo, exposed(salt)), (cloud, used(salt, at=T0 + gap))],
     )
     count = len(await incidents_of(agent_sessions, repo.organization_id))
     assert count == (1 if same_incident else 2)
@@ -262,11 +305,74 @@ async def test_another_key_does_not_correlate(
 ) -> None:
     repo = await create_org_with_source(seed_sessions, service="github")
     cloud = await add_source(seed_sessions, repo.organization_id)
+    salt = await _salt(agent_sessions, repo.organization_id)
     other = "AKIAI44QH8DHBEXAMPLE"
     await _analyze(
-        triage, analyst, agent_sessions, redis, [(repo, exposed()), (cloud, used(key=other))]
+        triage,
+        analyst,
+        agent_sessions,
+        redis,
+        [(repo, exposed(salt)), (cloud, used(salt, key=other))],
     )
     assert len(await incidents_of(agent_sessions, repo.organization_id)) == 2
+
+
+async def test_two_keys_with_the_same_mask_are_not_correlated(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
+) -> None:
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
+    salt = await _salt(agent_sessions, repo.organization_id)
+    first, second = exposed(salt), used(salt, key=SAME_MASK)
+    assert first.finding is not None
+    assert second.actor is not None
+    assert first.finding.credential_uid == second.actor.credential_uid == "AKIA••••MPLE"
+    await _analyze(triage, analyst, agent_sessions, redis, [(repo, first), (cloud, second)])
+    assert len(await incidents_of(agent_sessions, repo.organization_id)) == 2
+
+
+async def test_a_mask_alone_never_correlates(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
+) -> None:
+    """Sans empreinte (valeur complète inconnue de la source), le même masque ne relie rien."""
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
+    await _analyze(
+        triage, analyst, agent_sessions, redis, [(repo, exposed(None)), (cloud, used(None))]
+    )
+    assert len(await incidents_of(agent_sessions, repo.organization_id)) == 2
+    entities = await rows_of(agent_sessions, repo.organization_id, IncidentEntity)
+    assert [e for e in entities if e.kind == "credential"] == []
+
+
+async def test_the_same_key_seen_by_github_then_by_another_source_is_correlated(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
+) -> None:
+    """Le vrai chemin du connecteur GitHub (réponse de l'API → `raw_record` → `normalize`),
+    puis l'usage de la clé vu par une autre source : un seul incident."""
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id)
+    salt = await _salt(agent_sessions, repo.organization_id)
+    alert = fixture("secret_scanning_open.json")[0]
+    alert["created_at"] = T0.isoformat()
+    from_github = normalize_record(raw_record(Feed.SECRET_SCANNING, alert, salt=salt))
+    await _analyze(
+        triage, analyst, agent_sessions, redis, [(repo, from_github), (cloud, used(salt))]
+    )
+    [incident] = await incidents_of(agent_sessions, repo.organization_id)
+    assert incident.alert_count == 2
 
 
 async def test_application_role_cannot_change_the_salt(

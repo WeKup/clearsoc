@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from api_support import ClientFactory, MutableClock
 from auth_support import PASSWORD, PREFIX, csrf, login, new_email
 from clearsoc_db.models import Membership, User
+from github_support import FINE_GRAINED_TOKEN
 from world import World, build_world, snapshot
 
 pytestmark = pytest.mark.docker
@@ -91,6 +92,13 @@ MUTATIONS = {
     ),
     "rotate_secret": Mutation(
         "POST", "/sources/{id}/rotate-secret", lambda w: str(w.a.sources[1]), _none, "sources"
+    ),
+    "replace_credentials": Mutation(
+        "PUT",
+        "/sources/{id}/credentials",
+        lambda w: str(w.a.sources[2]),
+        lambda w: {"token": FINE_GRAINED_TOKEN},
+        "sources",
     ),
     "preferences": Mutation(
         "PUT",

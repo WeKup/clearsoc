@@ -394,6 +394,7 @@ dependencies = [
     { name = "clearsoc-db" },
     { name = "clearsoc-queue" },
     { name = "clearsoc-shared" },
+    { name = "httpx" },
 ]
 
 [package.metadata]
@@ -401,6 +402,7 @@ requires-dist = [
     { name = "clearsoc-db", editable = "packages/db" },
     { name = "clearsoc-queue", editable = "packages/queue" },
     { name = "clearsoc-shared", editable = "packages/shared" },
+    { name = "httpx", specifier = ">=0.28,<0.29" },
 ]
 
 [[package]]

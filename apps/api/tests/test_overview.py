@@ -172,7 +172,7 @@ async def test_night_widget_counts_the_last_night(world: World) -> None:
 async def test_metrics_are_raw_numbers(world: World) -> None:
     metrics = (await world.a.client.get(f"{PREFIX}/dashboard")).json()["metrics"]
     assert metrics["activeIncidents"]["value"] == 4
-    assert metrics["sources"] == {"connected": 1, "total": 2}
+    assert metrics["sources"] == {"connected": 1, "total": 3}
     assert metrics["lastCritical"] == {
         "at": (T0 - timedelta(hours=1)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     }

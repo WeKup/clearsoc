@@ -86,7 +86,8 @@ EXPECTED_TABLE_PRIVILEGES: dict[str, dict[str, set[str]]] = {
         "incidents": {
             "SELECT",
             "INSERT",
-            "UPDATE(alert_count, first_seen, last_seen, playbook_json, reasoning, severity,"
+            # `cve` (0011) : recopiée au rattachement d'une alerte qui en apporte une.
+            "UPDATE(alert_count, cve, first_seen, last_seen, playbook_json, reasoning, severity,"
             " summary_json, text_source, title)",
         },
         "incident_alerts": {"SELECT", "INSERT"},

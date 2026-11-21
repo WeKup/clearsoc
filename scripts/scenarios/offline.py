@@ -32,8 +32,6 @@ from clearsoc_shared.ocsf import OcsfEvent
 from scripts.scenarios import Scenario, ScenarioSource
 
 FIRST_INCIDENT_NUMBER = 1000
-# Sel des empreintes de credentials : sans effet sur les textes, seulement sur la corrélation.
-OFFLINE_SALT = "offline"
 
 
 def _bucket(at: datetime) -> int:
@@ -142,7 +140,7 @@ def triage(scenario: Scenario) -> list[_Alert]:
 def analyst(alerts: list[_Alert]) -> list[_Incident]:
     incidents: list[_Incident] = []
     for alert in alerts:
-        keys = set(correlation_keys(entities_of(alert.event, alert.ip, OFFLINE_SALT)))
+        keys = set(correlation_keys(entities_of(alert.event, alert.ip)))
         candidates = [
             incident
             for incident in incidents

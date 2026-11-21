@@ -1,0 +1,117 @@
+[
+  {
+    "number": 42,
+    "state": "open",
+    "dependency": {
+      "package": {"ecosystem": "npm", "name": "sharp"},
+      "manifest_path": "package-lock.json",
+      "scope": "runtime"
+    },
+    "security_advisory": {
+      "ghsa_id": "GHSA-54xq-cgqr-rpm3",
+      "cve_id": "CVE-2023-4863",
+      "summary": "sharp vulnerability in libwebp dependency CVE-2023-4863",
+      "description": "sharp uses libwebp to decode WebP images. Versions prior to 0.32.6 bundle a vulnerable libwebp.",
+      "severity": "high",
+      "identifiers": [
+        {"value": "GHSA-54xq-cgqr-rpm3", "type": "GHSA"},
+        {"value": "CVE-2023-4863", "type": "CVE"}
+      ],
+      "references": [{"url": "https://nvd.nist.gov/vuln/detail/CVE-2023-4863"}],
+      "published_at": "2023-09-27T16:09:13Z",
+      "updated_at": "2024-02-02T15:09:46Z",
+      "withdrawn_at": null,
+      "cvss": {"vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H", "score": 8.8},
+      "cvss_severities": {
+        "cvss_v3": {"vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H", "score": 8.8},
+        "cvss_v4": {"vector_string": null, "score": 0.0}
+      }
+    },
+    "security_vulnerability": {
+      "package": {"ecosystem": "npm", "name": "sharp"},
+      "severity": "high",
+      "vulnerable_version_range": "< 0.32.6",
+      "first_patched_version": {"identifier": "0.32.6"}
+    },
+    "url": "https://api.github.com/repos/acme-corp/web-app/dependabot/alerts/42",
+    "html_url": "https://github.com/acme-corp/web-app/security/dependabot/42",
+    "created_at": "2026-11-20T23:12:04Z",
+    "updated_at": "2026-11-20T23:12:04Z",
+    "dismissed_at": null,
+    "dismissed_by": null,
+    "dismissed_reason": null,
+    "dismissed_comment": null,
+    "fixed_at": null,
+    "auto_dismissed_at": null,
+    "repository": {
+      "id": 1296269,
+      "node_id": "MDEwOlJlcG9zaXRvcnkxMjk2MjY5",
+      "name": "web-app",
+      "full_name": "acme-corp/web-app",
+      "private": false,
+      "owner": {"login": "acme-corp", "id": 9919, "type": "Organization"},
+      "html_url": "https://github.com/acme-corp/web-app",
+      "description": "Front web d'Acme",
+      "fork": false,
+      "url": "https://api.github.com/repos/acme-corp/web-app",
+      "hooks_url": "https://api.github.com/repos/acme-corp/web-app/hooks"
+    }
+  },
+  {
+    "number": 7,
+    "state": "open",
+    "dependency": {
+      "package": {"ecosystem": "maven", "name": "org.apache.logging.log4j:log4j-core"},
+      "manifest_path": "billing/pom.xml",
+      "scope": "runtime"
+    },
+    "security_advisory": {
+      "ghsa_id": "GHSA-jfh8-c2jp-5v3q",
+      "cve_id": "CVE-2021-44228",
+      "summary": "Remote code injection in Log4j",
+      "severity": "critical",
+      "cvss": {"vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", "score": 10.0},
+      "cvss_severities": {
+        "cvss_v3": {"vector_string": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H", "score": 10.0},
+        "cvss_v4": {"vector_string": null, "score": 0.0}
+      }
+    },
+    "security_vulnerability": {
+      "package": {"ecosystem": "maven", "name": "org.apache.logging.log4j:log4j-core"},
+      "severity": "critical",
+      "vulnerable_version_range": ">= 2.13.0, < 2.15.0",
+      "first_patched_version": {"identifier": "2.15.0"}
+    },
+    "created_at": "2026-11-20T22:40:00Z",
+    "updated_at": "2026-11-20T22:40:00Z",
+    "repository": {"id": 5550001, "name": "billing", "full_name": "acme-corp/billing", "private": true}
+  },
+  {
+    "number": 3,
+    "state": "open",
+    "dependency": {
+      "package": {"ecosystem": "pip", "name": "jinja2"},
+      "manifest_path": "api/requirements.txt"
+    },
+    "security_advisory": {
+      "ghsa_id": "GHSA-h75v-3vvj-5mfj",
+      "cve_id": null,
+      "summary": "Jinja vulnerable to HTML attribute injection",
+      "severity": "medium",
+      "cvss": {"vector_string": null, "score": 0.0},
+      "cvss_severities": {
+        "cvss_v3": {"vector_string": null, "score": 0.0},
+        "cvss_v4": {"vector_string": null, "score": 0.0}
+      }
+    },
+    "security_vulnerability": {
+      "package": {"ecosystem": "pip", "name": "jinja2"},
+      "severity": "medium",
+      "vulnerable_version_range": "< 3.1.4",
+      "first_patched_version": null
+    },
+    "created_at": "2026-11-20T21:05:00Z",
+    "updated_at": "2026-11-20T21:05:00Z",
+    "repository": {"id": 5550002, "name": "api", "full_name": "acme-corp/api", "private": true}
+  }
+]

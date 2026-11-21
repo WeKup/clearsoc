@@ -243,3 +243,32 @@ def test_arbitrary_json_never_crashes_the_parser(value: object) -> None:
     """Quoi qu'on lui donne, le parseur renvoie un événement ou une OcsfValidationError."""
     with contextlib.suppress(OcsfValidationError):
         parse_ocsf(value)
+
+
+# --- Vulnérabilités : la CVE dans son champ dédié (2.8, contrat des connecteurs 3.1) --------
+
+
+def test_vulnerabilities_carry_the_cve_in_their_own_field() -> None:
+    parsed = parse_ocsf(event(vulnerabilities=[{"cve": {"uid": "CVE-2023-4863"}}]))
+    assert parsed.vulnerabilities is not None
+    assert [v.cve.uid for v in parsed.vulnerabilities] == ["CVE-2023-4863"]
+    assert parsed.to_json_dict()["vulnerabilities"] == [{"cve": {"uid": "CVE-2023-4863"}}]
+
+
+def test_vulnerabilities_are_omitted_when_absent() -> None:
+    assert "vulnerabilities" not in parse_ocsf(event()).to_json_dict()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [{"cve": {"uid": "GHSA-54xq-cgqr-rpm3"}}],
+        [{"cve": {"uid": "CVE-2023-4863\n"}}],
+        [{"cve": {"uid": "cve-2023-4863"}}],
+        [{"cve": {}}],
+        [{"cve": {"uid": "CVE-2023-4863", "title": "x"}}],
+        [{"cve": {"uid": "CVE-2023-4863"}}] * 17,
+    ],
+)
+def test_invalid_vulnerabilities_are_rejected(bad: list[Any]) -> None:
+    rejected(event(vulnerabilities=bad))

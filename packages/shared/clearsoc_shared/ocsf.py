@@ -286,13 +286,18 @@ class _OcsfModel(BaseModel):
 # --- Schéma ------------------------------------------------------------------
 
 
+# Empreinte salée d'une credential (`clearsoc_shared.fingerprint`), calculée par le connecteur
+# sur la valeur complète avant le masquage. Seule clé de corrélation sur une credential.
+Fingerprint = Annotated[str, StringConstraints(pattern=r"^hmac-sha256:[0-9a-f]{64}$")]
+
+
 class Actor(_OcsfModel):
     user: ShortText | None = None
     ip: IpAddress | None = None
     # Credential utilisée par l'acteur (OCSF `actor.user.credential_uid`, par exemple l'ID d'une
-    # clé d'accès). Le connecteur la masque s'il s'agit d'un secret ; les templates masquent
-    # de toute façon ce qui ressemble à un secret.
+    # clé d'accès), MASQUÉE par le connecteur : affichage seulement, ne corrèle jamais.
     credential_uid: ShortText | None = None
+    credential_fingerprint: Fingerprint | None = None
 
 
 class GeoLocation(_OcsfModel):
@@ -315,6 +320,10 @@ class Resource(_OcsfModel):
     visibility: Literal["public", "private", "internal"] | None = None
 
 
+# Identifiant CVE (MITRE) : année sur 4 chiffres, numéro de 4 chiffres ou plus.
+CveUid = Annotated[str, StringConstraints(pattern=r"^CVE-\d{4}-\d{4,19}$")]
+
+
 class Package(_OcsfModel):
     """Composant vulnérable (OCSF `vulnerabilities[].affected_packages[]`)."""
 
@@ -331,10 +340,9 @@ class Finding(_OcsfModel):
         default_factory=list
     )
     cvss_score: Annotated[float, Field(ge=0, le=10, allow_inf_nan=False)] | None = None
-    cve_uids: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^CVE-\d{4}-\d{4,7}$")]],
-        Field(max_length=MAX_LIST_ITEMS),
-    ] = Field(default_factory=list)
+    cve_uids: Annotated[list[CveUid], Field(max_length=MAX_LIST_ITEMS)] = Field(
+        default_factory=list
+    )
     # Vulnérabilité : le composant touché et la version qui corrige.
     package: Package | None = None
     # Où le finding a été constaté : fichier (manifeste, fichier qui contient un secret) et commit.
@@ -343,7 +351,22 @@ class Finding(_OcsfModel):
     # Secret exposé : son identifiant (masqué par le connecteur) et sa validité si la source la
     # vérifie. Absente = inconnue : un template n'affirme jamais qu'un secret est actif sans elle.
     credential_uid: ShortText | None = None
+    credential_fingerprint: Fingerprint | None = None
     validity: Literal["active", "inactive"] | None = None
+
+
+class Cve(_OcsfModel):
+    uid: CveUid
+
+
+class Vulnerability(_OcsfModel):
+    """OCSF `vulnerabilities[]` : la CVE d'une vulnérabilité, dans son champ dédié.
+
+    Le connecteur la fournit explicitement (décision 2.8) : l'API la lit ici, jamais dans un
+    titre. `finding.cve_uids` reste rempli avec les mêmes valeurs pour les templates (2.7).
+    """
+
+    cve: Cve
 
 
 class Metadata(_OcsfModel):
@@ -370,6 +393,8 @@ class OcsfEvent(_OcsfModel):
     src_endpoint: Endpoint | None = None
     resource: Resource | None = None
     finding: Finding | None = None
+    # Absent (et non vide) quand il n'y a pas de vulnérabilité : la forme stockée ne change pas.
+    vulnerabilities: Annotated[list[Vulnerability], Field(max_length=MAX_LIST_ITEMS)] | None = None
 
     def to_json_dict(self) -> dict[str, Any]:
         """Forme stockée dans `raw_events.normalized` (dates ISO « Z », champs vides omis)."""

@@ -3,7 +3,7 @@ name = "clearsoc-connectors"
 version = "0.1.0"
 description = "ClearSOC — connecteurs de sources (socle, webhook, GitHub, AWS) et ingestion"
 requires-python = ">=3.12,<3.13"
-dependencies = ["clearsoc-shared", "clearsoc-db", "clearsoc-queue"]
+dependencies = ["clearsoc-shared", "clearsoc-db", "clearsoc-queue", "httpx>=0.28,<0.29"]
 
 [tool.uv.sources]
 clearsoc-shared = { workspace = true }

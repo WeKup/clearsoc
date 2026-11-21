@@ -107,3 +107,5 @@ class OrganizationAction(StrEnum):
     SOURCE_RECONNECT_REQUESTED = "source_reconnect_requested"
     WEBHOOK_SECRET_ROTATED = "webhook_secret_rotated"  # noqa: S105 - nom d'action
     NOTIFICATION_PREFERENCES_UPDATED = "notification_preferences_updated"
+    # Jeton d'une source remplacé (3.1) : la ligne ne porte jamais le jeton.
+    SOURCE_CREDENTIALS_REPLACED = "source_credentials_replaced"
