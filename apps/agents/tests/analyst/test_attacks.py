@@ -17,7 +17,7 @@ from agents_support import (
 from clearsoc_agents.analyst import AnalystAgent
 from clearsoc_agents.attacks import GeoPoint, attack_type, is_mappable_ip
 from clearsoc_agents.triage import TriageAgent
-from clearsoc_db.models import Attack
+from clearsoc_db.models import Attack, Incident
 from clearsoc_queue.streams import Delivery
 from clearsoc_shared.enums import AttackType
 from clearsoc_shared.regions import REGIONS, region_location
@@ -120,7 +120,9 @@ async def test_mappable_alert_becomes_an_attack(
     triage: TriageAgent,
     analyst: AnalystAgent,
 ) -> None:
-    [attack] = await _attacks(seed_sessions, agent_sessions, redis, triage, analyst, _recon())
+    [attack] = await _attacks(
+        seed_sessions, agent_sessions, redis, triage, analyst, _recon(), is_demo=True
+    )
     assert (attack.attack_type, attack.label, attack.severity) == (
         "scan",
         "Port probe sur 22/tcp",
@@ -201,4 +203,107 @@ async def test_event_location_is_not_resolved_again(
         raise AssertionError("ne doit pas être appelé")
 
     agent = AnalystAgent(agent_sessions, redis, geolocate=geolocate)
-    assert len(await _attacks(seed_sessions, agent_sessions, redis, triage, agent, _recon())) == 1
+    attacks = await _attacks(
+        seed_sessions, agent_sessions, redis, triage, agent, _recon(), is_demo=True
+    )
+    assert len(attacks) == 1
+
+
+# --- Le pays vient de la base locale, jamais de la source (3.3) -------------------------
+
+
+def _fixed(point: GeoPoint | None, asked: list[str] | None = None) -> Any:
+    async def geolocate(ip: str) -> GeoPoint | None:
+        if asked is not None:
+            asked.append(ip)
+        return point
+
+    return geolocate
+
+
+@pytest.mark.docker
+async def test_a_real_source_never_gets_to_choose_the_country(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
+) -> None:
+    """Une source réelle (ou un webhook) qui déclare `geo` ne place pas l'attaque : sans base
+    locale, pas d'attaque ; avec la base, c'est la base qui décide."""
+    nobody = AnalystAgent(agent_sessions, redis)  # aucun géolocaliseur
+    assert await _attacks(seed_sessions, agent_sessions, redis, triage, nobody, _recon()) == []
+
+    asked: list[str] = []
+    agent = AnalystAgent(
+        agent_sessions, redis, geolocate=_fixed(GeoPoint("FR", "France", 2.3, 48.8), asked)
+    )
+    [attack] = await _attacks(seed_sessions, agent_sessions, redis, triage, agent, _recon())
+    assert asked == [ATTACKER_IP]
+    assert (attack.country_code, attack.country_name) == ("FR", "France")  # pas "NL" de la source
+    assert (attack.origin_lon, attack.origin_lat) == (2.3, 48.8)
+
+
+@pytest.mark.docker
+async def test_a_real_source_country_never_reaches_the_incident_text(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
+) -> None:
+    ev = detection(src_endpoint={"ip": ATTACKER_IP, "geo": {**GEO, "country_name": "Atlantide"}})
+    agent = AnalystAgent(
+        agent_sessions, redis, geolocate=_fixed(GeoPoint("FR", "France", 2.3, 48.8))
+    )
+    src = await create_org_with_source(seed_sessions, region="eu-west-3", name="prod-eu-west-3")
+    message = await make_alert(triage, agent_sessions, redis, src, ev)
+    await agent.process(Delivery(message, "1-0", 1))
+    [incident] = await rows_of(agent_sessions, src.organization_id, Incident)
+    text = f"{incident.title} {incident.summary_json} {incident.reasoning}"
+    assert "Atlantide" not in text
+
+
+@pytest.mark.docker
+async def test_a_demo_scenario_keeps_its_own_country_and_is_not_resolved_again(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis, triage: TriageAgent
+) -> None:
+    asked: list[str] = []
+    agent = AnalystAgent(
+        agent_sessions, redis, geolocate=_fixed(GeoPoint("FR", "France", 2.3, 48.8), asked)
+    )
+    [attack] = await _attacks(
+        seed_sessions, agent_sessions, redis, triage, agent, _recon(), is_demo=True
+    )
+    assert asked == []
+    assert attack.country_code == "NL"
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("ip", ["203.0.113.9", "10.1.2.3", "127.0.0.1", "224.0.0.1"])
+async def test_non_public_addresses_of_a_real_source_are_never_geolocated(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    ip: str,
+) -> None:
+    asked: list[str] = []
+    agent = AnalystAgent(
+        agent_sessions, redis, geolocate=_fixed(GeoPoint("FR", "France", 2.3, 48.8), asked)
+    )
+    assert await _attacks(seed_sessions, agent_sessions, redis, triage, agent, _recon(ip)) == []
+    assert asked == []
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize(
+    "point",
+    [None, GeoPoint("FR", "France", 2.3, 48.8), GeoPoint("KP", "Corée du Nord", 125.7, 39.0)],
+    ids=["inconnu", "france", "coree-du-nord"],
+)
+async def test_the_country_never_changes_the_severity_of_the_incident(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    point: GeoPoint | None,
+) -> None:
+    agent = AnalystAgent(agent_sessions, redis, geolocate=_fixed(point))
+    src = await create_org_with_source(seed_sessions, region="eu-west-3", name="prod-eu-west-3")
+    message = await make_alert(triage, agent_sessions, redis, src, _recon(geo=None))
+    await agent.process(Delivery(message, "1-0", 1))
+    [incident] = await rows_of(agent_sessions, src.organization_id, Incident)
+    assert incident.severity == "critical"  # R-SOURCE-HIGH, quel que soit le pays

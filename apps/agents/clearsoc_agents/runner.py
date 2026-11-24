@@ -29,6 +29,7 @@ import redis.asyncio as aioredis
 from clearsoc_agents.analyst import AnalystAgent
 from clearsoc_agents.base import BaseAgent, sleep_until_stopped
 from clearsoc_agents.briefing import BriefingAgent
+from clearsoc_agents.geoip import load_geolocator
 from clearsoc_agents.maintenance import MaintenanceTask, maintenance_engine
 from clearsoc_agents.poller import Poller, connector_loader
 from clearsoc_agents.response import ResponseAgent
@@ -157,6 +158,13 @@ class Runner:
         log.info("Agents arrêtés")
 
 
+def _sync_closer(close: Callable[[], None]) -> Closer:
+    async def closer() -> None:
+        close()
+
+    return closer
+
+
 def build_jobs(settings: AgentSettings) -> tuple[list[Job], list[Closer]]:
     """Construit les jobs et ce qu'il faudra fermer. Aucune connexion n'est ouverte ici."""
     engine = create_engine(settings.database_url)
@@ -165,9 +173,15 @@ def build_jobs(settings: AgentSettings) -> tuple[list[Job], list[Closer]]:
     cipher = CredentialCipher.from_setting(settings.encryption_key)
     closers: list[Closer] = [engine.dispose, redis.aclose]
 
+    # Base ouverte une seule fois, ici : jamais dans le chemin d'un message. Absente, elle ne
+    # bloque rien (avertissement, attaques sans position).
+    geolocate, close_geoip = load_geolocator(settings.geoip_database)
+    if close_geoip is not None:
+        closers.append(_sync_closer(close_geoip))
+
     agents: list[BaseAgent] = [
         TriageAgent(sessions, redis),
-        AnalystAgent(sessions, redis),
+        AnalystAgent(sessions, redis, geolocate=geolocate),
         VeilleAgent(),
         ResponseAgent(),
         BriefingAgent(),

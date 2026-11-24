@@ -59,6 +59,25 @@ de ClearSOC (2.5) :
 | Un prestataire parti en 2023 gardait VPN et droits admin | **Page Accès** : qui a accès à quoi et depuis quand ; clés AWS inutilisées depuis 90 jours. **Bouton « Départ de X »**, qui alimente aussi la preuve de revue d'accès SOC 2 | 3 | `incident_entities`, `memberships` |
 | Un MDR perçu comme une case à cocher de conformité, avec des menaces ratées | **Page Couverture** : ce que ClearSOC voit et ne voit pas. **Pièges (canary tokens)** : fausses clés AWS ou GitHub, zéro faux positif. **Rayon d'impact** d'une clé fuitée | 2 (pièges) puis 3 | Règles OCSF, `ingest()` |
 
+## Notés à l'étape 3.3 (géolocalisation, rien de codé)
+
+Rattaché à la page **Accès et départ**.
+
+- **Inventaire durable des identifiants et règle de clé dormante.**
+  - **Inventaire** : pour chaque clé, créateur, date de création, moyen de création (CI,
+    infrastructure as code, console manuelle), origine, dernier usage. Conservé au-delà de la
+    purge des événements bruts (7 jours) : c'est une table à part, pas une vue sur les
+    événements.
+  - **Jugement avec toute l'histoire de la clé**, pas seulement la fenêtre de 15 minutes de la
+    corrélation : chaque usage est lu à la lumière de ce que l'inventaire sait de la clé.
+  - **Règle « clé dormante qui se réveille »** au niveau **Attention**. Elle passe **Critique**
+    en combinaison avec : clé exposée, création d'autres accès, accès à des données sensibles.
+  - **Liste d'hygiène hebdomadaire, sans notification** : clés de plus de 90 jours, jamais
+    tournées, créées à la main, inutilisées.
+  - **Le pays n'est jamais un critère à lui seul** : un attaquant peut créer la clé depuis le
+    pays de sa cible et ne l'utiliser que des mois plus tard. (Cohérent avec la décision 3.3 :
+    le pays ne sert qu'à l'affichage.)
+
 ## Ordre de priorité (rapport effet sur coût)
 
 1. **Action GitHub ClearSOC** (ci-dessus) : comble l'absence de secret scanning gratuit sur les dépôts privés, avec l'infrastructure de la Phase 1 (webhook signé).

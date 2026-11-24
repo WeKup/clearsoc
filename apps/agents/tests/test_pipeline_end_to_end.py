@@ -26,6 +26,8 @@ from agents_support import (
     rows_of,
     secret_finding,
 )
+from clearsoc_agents.analyst import AnalystAgent
+from clearsoc_agents.attacks import GeoPoint
 from clearsoc_db.audit import verify_activity_journal
 from clearsoc_db.models import (
     Attack,
@@ -40,6 +42,18 @@ pytestmark = pytest.mark.docker
 
 s = timedelta(seconds=1)
 GEO = {"country_code": "DE", "country_name": "Allemagne", "lat": 50.11, "lon": 8.68}
+
+
+async def _germany(ip: str) -> GeoPoint | None:
+    """Base locale simulée : ces tests vérifient le pipeline, pas la géolocalisation."""
+    return GeoPoint("DE", "Allemagne", 8.68, 50.11)
+
+
+@pytest.fixture
+def analyst(
+    agent_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+) -> AnalystAgent:
+    return AnalystAgent(agent_sessions, redis, geolocate=_germany)
 
 
 async def test_events_become_alerts_then_incidents_in_the_right_organization(

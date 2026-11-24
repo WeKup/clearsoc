@@ -132,6 +132,25 @@ async def test_jobs_launched_by_the_runner() -> None:
             await close()
 
 
+def test_the_geolocation_database_path_is_optional_and_configurable() -> None:
+    assert AgentSettings.from_env(ENV).geoip_database == "data/geoip/dbip-city-lite.mmdb"
+    custom = AgentSettings.from_env({**ENV, "GEOIP_DATABASE": "/srv/geo/city.mmdb"})
+    assert custom.geoip_database == "/srv/geo/city.mmdb"
+
+
+async def test_a_missing_geolocation_database_does_not_stop_the_agents(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    settings = AgentSettings.from_env({**ENV, "GEOIP_DATABASE": "/nulle/part/city.mmdb"})
+    jobs, closers = build_jobs(settings)
+    try:
+        assert "analyst" in [s.name for s in jobs]
+        assert "refresh_geoip" in caplog.text
+    finally:
+        for close in closers:
+            await close()
+
+
 async def test_without_maintenance_url_the_purge_does_not_run() -> None:
     """Jamais de repli sur DATABASE_AGENTS_URL : sans URL de maintenance, pas de purge."""
     jobs, closers = build_jobs(AgentSettings.from_env(ENV))

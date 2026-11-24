@@ -24,7 +24,17 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy                               # typage strict
 uv run pre-commit run --all-files         # tous les contrôles du commit, sur tout le dépôt
 uv run python -m scripts.audit            # vulnérabilités : pip-audit + npm audit (seuil high)
+uv run python -m scripts.refresh_geoip    # installe / met à jour la base de géolocalisation (DB-IP Lite)
 ```
+
+### Géolocalisation et licence
+
+La position d'origine des attaques vient d'une base **locale** (DB-IP Lite, ~120 Mo, `data/geoip/`,
+non versionnée) : aucune adresse IP de client n'est envoyée à un service externe. Le script
+`refresh_geoip` est le seul appel réseau, il télécharge le fichier mensuel public. Sans base, le
+produit fonctionne et les attaques n'ont simplement pas de position. Licence **CC BY 4.0** :
+l'attribution « IP Geolocation by DB-IP » (lien <https://db-ip.com>) figure sur la carte des
+attaques et dans `docs/NOTICE.md`.
 
 ## Front (`apps/web`)
 

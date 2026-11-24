@@ -6,6 +6,8 @@
   sans elle, la purge ne tourne pas (avertissement au démarrage). Elle n'est jamais remplacée
   par `DATABASE_AGENTS_URL`, et elle doit en être différente.
 - `REDIS_URL`, `ENCRYPTION_KEY` (credentials des sources, pour le poller).
+- `GEOIP_DATABASE` : base de géolocalisation locale (mmdb), `data/geoip/dbip-city-lite.mmdb` par
+  défaut. Facultative : absente, les attaques n'ont pas de position (avertissement au démarrage).
 - `LLM_PROVIDER` : provider de texte, `template` par défaut. Un provider inconnu ou pas encore
   disponible (`gemini` avant l'étape 3.8, `anthropic`) est refusé au démarrage.
 """
@@ -15,6 +17,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from clearsoc_agents.llm.select import LLMConfigError, provider_named
+
+DEFAULT_GEOIP_DATABASE = "data/geoip/dbip-city-lite.mmdb"
 
 
 class SettingsError(RuntimeError):
@@ -36,6 +40,7 @@ class AgentSettings:
     encryption_key: str = field(repr=False)
     database_maintenance_url: str | None = field(default=None, repr=False)
     llm_provider: str = "template"
+    geoip_database: str = DEFAULT_GEOIP_DATABASE
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "AgentSettings":
@@ -47,6 +52,7 @@ class AgentSettings:
             encryption_key=_required(env, "ENCRYPTION_KEY"),
             database_maintenance_url=None if maintenance == "change-me" else maintenance,
             llm_provider=env.get("LLM_PROVIDER", "").strip().lower() or "template",
+            geoip_database=env.get("GEOIP_DATABASE", "").strip() or DEFAULT_GEOIP_DATABASE,
         )
         try:
             provider_named(settings.llm_provider)

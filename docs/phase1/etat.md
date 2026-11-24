@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-21, étape 3.2 terminée (connecteur AWS). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-24, étape 3.3 terminée (géolocalisation, non commitée). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -12,7 +12,9 @@ Faite aussi : **3.1** connecteur GitHub (Dependabot, secret scanning, journal d'
 
 Faite aussi : **3.2** connecteur AWS (GuardDuty, CloudTrail en écriture), création d'une source AWS par l'API, remplacement de ses clés par `PUT /sources/{id}/credentials`, migration 0012 (`account` masqué, entité `finding`), lecture des événements globaux en us-east-1, notifications des findings réémis. Suite : 1 891 tests verts, 4 xfail, 4 désélectionnés (`live_*`). Commité en un seul commit (3.2).
 
-Reste : 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+Faite aussi : **3.3** géolocalisation locale (DB-IP Lite, mmdb en mémoire projetée, `clearsoc_agents/geoip.py`, `scripts/refresh_geoip.py`). Suite : 1 964 tests verts, 4 xfail, 4 désélectionnés (`live_*`). **Rien n'est commité pour la 3.3.**
+
+Reste : 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
 
 ## Décisions qui comptent pour la suite
 
@@ -73,7 +75,16 @@ Reste : 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **L
   - titres de finding **en français** pour les types connus ;
   - pour corréler une clé exposée et son usage, **le même identifiant des deux côtés** (ID de clé, jamais le secret) ;
   - les noms de fournisseurs vivent dans `clearsoc_shared` (`regions.py`, `redact.py`, `credentials.py`), jamais dans les agents (test d'architecture).
+- **3.3 géolocalisation, fait** (détails : decisions.md, « Étape 3.3 ») :
+  - **le pays sert UNIQUEMENT à l'affichage** (carte, textes) : jamais la sévérité ni une règle (`tests/rules/test_country_never_decides.py`, test de structure sur `rules.py`, `triage.py`, `correlation.py`, `analyst.py`) ;
+  - source de démo : la position du scénario (`src_endpoint.geo`) ; **source réelle : la base locale seulement**, le `geo` déclaré par la source est écarté (`attacks.localize_event`) ;
+  - base : `GEOIP_DATABASE` (défaut `data/geoip/dbip-city-lite.mmdb`, hors git), installée par `uv run python -m scripts.refresh_geoip` (seul appel réseau, à la main), **agents à redémarrer après une mise à jour** ; absente = produit fonctionnel, attaques sans position ;
+  - IP non publiques (privées, bouclage, lien local, CGNAT, multicast, RFC 5737) : aucun pays, base non interrogée ;
+  - licence CC BY 4.0 : « IP Geolocation by DB-IP » en pied de la carte, `docs/NOTICE.md`, README. **Reprendre l'attribution quand le front lira l'API (3.5).**
+- **3.6 Docker, condition venue de 3.3** : la base DB-IP Lite est téléchargée **pendant la construction de l'image** par `uv run python -m scripts.refresh_geoip` (mêmes vérifications), **jamais au démarrage** : ClearSOC démarre sans réseau. Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et la désigner par `GEOIP_DATABASE`.
+- **3.5 front, à regarder** : les **8 vulnérabilités moyennes** de `npm audit` (`apps/web`, paquet `next` signalé) : dépendance de développement ou d'exécution, correctif disponible ou non.
 - **3.4 simulateur** :
+  - **les scénarios fournissent leur géoloc** (`src_endpoint.geo`) et leurs sources doivent être `is_demo` : c'est le seul cas où le pays déclaré est utilisé ;
   - les scénarios sont `scripts/scenarios/*.json` (OCSF, IP RFC 5737, géoloc fournie), à rejouer tels quels par `ingest()` en décalant les heures sur `anchor` ;
   - `night` = 2 critiques / 5 warnings / 2 sources sans incident, `quiet` = 0 incident (vérifié par le vrai pipeline dans `test_scenarios_pipeline.py`).
 - **LLM (ex-3.8, hors Phase 1)** : `TextGenerator` (repli, disjoncteur, politique `allowed`) et `masking.py` sont prêts et testés ; `gemini.py` lève `NotImplementedError` et `LLM_PROVIDER=gemini` est refusé au démarrage. Les textes restent ceux des templates.

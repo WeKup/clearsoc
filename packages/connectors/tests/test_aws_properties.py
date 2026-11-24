@@ -72,7 +72,10 @@ def _set(target: Any, path: tuple[Any, ...], value: Any) -> None:
             target = container[key]
         except (KeyError, IndexError, TypeError):
             return
-    container[path[-1]] = value
+    try:
+        container[path[-1]] = value
+    except TypeError:  # une chaîne se lit par indice mais ne se modifie pas
+        return
 
 
 @st.composite

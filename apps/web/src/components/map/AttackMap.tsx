@@ -109,6 +109,17 @@ export function AttackMap() {
           onHighlight={setHighlightedId}
         />
       </div>
+      {/* Licence DB-IP Lite (CC BY 4.0) : lien exigé là où les résultats sont affichés. */}
+      <p className="shrink-0 text-caption text-fg-secondary">
+        <a
+          href="https://db-ip.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-badge underline-offset-2 transition-colors duration-micro ease-out hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fg/50"
+        >
+          IP Geolocation by DB-IP
+        </a>
+      </p>
     </div>
   );
 }

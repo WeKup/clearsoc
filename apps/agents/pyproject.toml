@@ -3,7 +3,13 @@ name = "clearsoc-agents"
 version = "0.1.0"
 description = "ClearSOC — agents (Triage, Analyst), polling des connecteurs, textes d'incident"
 requires-python = ">=3.12,<3.13"
-dependencies = ["clearsoc-shared", "clearsoc-db", "clearsoc-queue", "clearsoc-connectors"]
+dependencies = [
+    "clearsoc-shared",
+    "clearsoc-db",
+    "clearsoc-queue",
+    "clearsoc-connectors",
+    "maxminddb>=3.3.0",
+]
 
 [tool.uv.sources]
 clearsoc-shared = { workspace = true }

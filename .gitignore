@@ -15,6 +15,7 @@ service-account*.json
 # --- Données locales ---------------------------------------------------------
 # Bases de géolocalisation (téléchargées, licence propre).
 *.mmdb
+data/geoip/
 
 # --- Node / Next.js ----------------------------------------------------------
 node_modules/

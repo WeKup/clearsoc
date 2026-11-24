@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 import clearsoc_agents.analyst as analyst_module
 from agents_support import T0, create_org_with_source, detection, make_alert
 from clearsoc_agents.analyst import AnalystAgent
+from clearsoc_agents.attacks import GeoPoint
 from clearsoc_agents.triage import TriageAgent
 from clearsoc_db.audit import verify_activity_journal
 from clearsoc_db.models import (
@@ -33,6 +34,18 @@ from clearsoc_queue.streams import Delivery
 pytestmark = pytest.mark.docker
 
 TABLES = (Incident, IncidentAlert, IncidentTimelineEvent, IncidentEntity, IncidentActivity, Attack)
+
+
+async def _germany(ip: str) -> GeoPoint | None:
+    """Base locale simulée : ces tests vérifient le pipeline, pas la géolocalisation."""
+    return GeoPoint("DE", "Allemagne", 8.68, 50.11)
+
+
+@pytest.fixture
+def analyst(
+    agent_sessions: async_sessionmaker[AsyncSession], redis: aioredis.Redis
+) -> AnalystAgent:
+    return AnalystAgent(agent_sessions, redis, geolocate=_germany)
 
 
 def _mappable_event() -> Any:

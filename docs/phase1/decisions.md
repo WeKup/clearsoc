@@ -1302,3 +1302,40 @@ AWS), jamais une variable d'environnement lue implicitement.
 **4. Droits en trop d'une clé IAM** : limite acceptée par Maxime. Ils ne sont pas détectables
 sans la permission supplémentaire `iam:SimulatePrincipalPolicy`, que ClearSOC ne demande pas ;
 `validate_permissions` le dit dans son message.
+
+
+## Étape 3.3 — Géolocalisation des adresses IP (2026-11-24)
+
+### Décisions
+
+- **D-15 appliquée (DB-IP Lite, local)** : `clearsoc_agents/geoip.py` lit la base City au format mmdb. **Aucun appel externe par adresse** : les IP des clients ne quittent jamais ClearSOC. Le seul appel réseau est `scripts/refresh_geoip.py` (hôte `download.db-ip.com` écrit en dur, lancé à la main, hors du chemin des requêtes ; un test vérifie que cet hôte n'apparaît dans aucun fichier des agents).
+- **DÉCISION : le pays sert UNIQUEMENT à l'affichage** (carte des attaques, textes d'incident). **Il ne change JAMAIS la sévérité ni le déclenchement d'une règle.** Garanties : (1) `tests/rules/test_country_never_decides.py` classe les mêmes événements avec quatre pays différents (dont aucun) et exige le même résultat ; (2) test d'architecture : `rules.py`, `triage.py` et `correlation.py` ne lisent aucun champ géographique et n'importent ni `geoip` ni `attacks` ; dans `analyst.py`, la géographie n'apparaît que dans `__init__`, `_localize` et `_record_attack`, et aucune affectation de `severity` n'en dépend ; (3) test d'intégration : un même incident reste critique avec pays inconnu, France ou Corée du Nord. Le détecteur a son témoin positif. Le pays n'est pas non plus une clé de corrélation.
+- **Une vraie source n'a jamais le privilège de choisir son pays.** Source de démo : la position du scénario est utilisée, la base n'est pas interrogée. Source réelle : tout `src_endpoint.geo` venu de la source (GuardDuty, journal d'audit GitHub, webhook) est **écarté** et remplacé par la base locale (`attacks.localize_event`, appelée par l'Analyst avant les textes ET avant l'attaque). Conséquence assumée : sans base, une source réelle n'a ni position sur la carte ni pays dans les textes (avant : le pays déclaré par GuardDuty apparaissait). Une valeur déclarée par la source n'est pas fiable et un webhook peut l'inventer.
+- **Aucun pays pour une adresse non publique** : privée, bouclage, lien local (dont 169.254.169.254), CGNAT, multicast, documentation RFC 5737, IPv6 non globales. `is_mappable_ip(demo=False)` est appliquée avant toute lecture : la base n'est pas interrogée (testé avec une base qui prétend connaître ces plages).
+- **Mémoire et démarrage** : base ouverte **une fois** au démarrage du runner (`build_jobs`), en `MODE_MMAP` (testé : jamais `MODE_MEMORY`). Mesures sur la vraie base (126,9 Mo, DB-IP Lite City, novembre 2026) : ouverture 0,3 ms, mémoire résidente du processus +0 Mo après ouverture et après 20 000 lectures, ~85 µs par lecture (génération de l'adresse comprise), 99 % de résultats sur des IPv4 tirées au hasard. Aucune régression du démarrage des agents.
+- **Données non fiables** : code pays validé (`^[A-Z]{2}$`), latitude et longitude = nombres finis (ni booléens, ni chaînes, ni NaN) dans leurs bornes, noms nettoyés par `text.bounded` (40 caractères, caractères invisibles retirés), nom français préféré puis anglais puis code. Un enregistrement douteux donne « pas de position » (pas d'attaque, sans erreur), jamais une valeur approchée. Une erreur de lecture est journalisée par son type seulement (le message pourrait citer l'adresse).
+- **Base absente, illisible ou d'un autre type** : le produit démarre quand même (avertissement qui donne la commande d'installation), les attaques n'ont pas de position. Les trois cas sont testés.
+- **Mise à jour** (`scripts/refresh_geoip.py`) : fichier du mois puis du mois précédent ; téléchargement borné (200 Mo compressés, 600 Mo décompressés, flux zlib borné contre les bombes), validation (type City, IPv6, adresse témoin localisée avec le même décodeur que les agents), écriture dans un fichier temporaire puis `os.replace` : un échec laisse la base actuelle intacte. Les agents chargent la base au démarrage : **les redémarrer après une mise à jour**. Chemin : `GEOIP_DATABASE` (défaut `data/geoip/dbip-city-lite.mmdb`, ignoré par git).
+
+### Licence (vérifiée sur db-ip.com/db/lite.php le 2026-11-24)
+
+DB-IP Lite : **CC BY 4.0**, mise à jour mensuelle, attribution obligatoire : « IP Geolocation by DB-IP » avec un lien vers https://db-ip.com « sur les pages qui affichent ou utilisent des résultats de la base ». Appliquée : lien en pied de la carte des attaques (`AttackMap.tsx`), `docs/NOTICE.md`, README, et mention écrite à côté de la base (`dbip-city-lite.json`). **À refaire** quand le front lira l'API (3.5) et pour tout nouvel écran ou export qui affiche un pays.
+
+### Écarts et limites
+
+- **Écart à D-15** : « GeoLite2 si une clé de licence est fournie » n'est pas implémenté. `MAXMIND_LICENSE_KEY` est retirée de `config.env.example` (elle ne faisait rien), remplacée par `GEOIP_DATABASE`. Le prompt de l'étape demande DB-IP par défaut ; GeoLite2 ajouterait une clé de licence à protéger et un autre téléchargement.
+- **Précision** : DB-IP Lite est au niveau de la ville au mieux, souvent du pays. Les adresses anycast, de VPN, de Tor ou d'hébergeurs sont placées là où l'opérateur les déclare : constaté, `1.1.1.1` est localisée en Australie. C'est l'une des raisons pour lesquelles le pays n'est qu'un affichage.
+- **Fraîcheur** : base mensuelle, rafraîchie à la main (pas de tâche planifiée, voulu : aucun appel réseau dans les agents).
+- Les événements bruts gardent le `geo` déclaré par la source (7 jours) ; l'Analyst ne le lit plus pour une source réelle. Les connecteurs le remplissent encore (inoffensif, à retirer s'il devient inutile).
+- Remplacer la base d'un agent en cours d'exécution : sous Windows, `os.replace` échoue tant que la base est ouverte (arrêter les agents d'abord) ; sous Linux le remplacement réussit mais l'agent garde l'ancienne jusqu'au redémarrage.
+
+### Preuve « tests d'abord »
+
+Tests écrits avant le code : `test_geoip.py`, `test_refresh_geoip.py`, `test_country_never_decides.py`, cas ajoutés à `test_attacks.py` et `test_runner.py`. Avant le code : `test_geoip.py` et `test_refresh_geoip.py` en erreur de collecte (modules absents), 2 tests du runner en échec, et dans `test_attacks.py` 2 échecs réels : une source réelle qui déclare le pays « Atlantide » le voyait dans le texte de l'incident, et choisissait la position de l'attaque. Les tests de structure et de sévérité passaient déjà (rien ne lisait la géographie dans les règles) : ce sont des garde-fous, pas des correctifs.
+- Tests existants adaptés : `test_mappable_alert_becomes_an_attack` et `test_event_location_is_not_resolved_again` passent en source de démo ; `test_atomicity.py` et `test_pipeline_end_to_end.py` reçoivent une base simulée (ils vérifient le pipeline, pas la géolocalisation).
+- `packages/connectors/tests/test_aws_properties.py` : bug de test préexistant corrigé (affectation sur une chaîne dans `_set`, trouvé par Hypothesis ; échouait aussi sans les changements de 3.3).
+
+### Décision de Maxime pour la 3.6 : la base dans l'image Docker (2026-11-24)
+
+- La base de géolocalisation est **intégrée à l'image Docker** : elle est téléchargée **PENDANT LA CONSTRUCTION** de l'image par `scripts/refresh_geoip.py` (mêmes vérifications : taille, type City, adresse témoin), **jamais au démarrage**. ClearSOC doit pouvoir démarrer sans réseau.
+- Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et pointer `GEOIP_DATABASE` dessus (redémarrer les agents).

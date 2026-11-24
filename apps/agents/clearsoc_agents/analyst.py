@@ -32,7 +32,9 @@ décide jamais de rien.
 
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -47,6 +49,7 @@ from clearsoc_agents.attacks import (
     is_mappable_ip,
     is_mappable_severity,
     label_for,
+    localize_event,
     no_geolocation,
     origin_from_event,
 )
@@ -110,6 +113,10 @@ class Analysis:
     notify: bool = True
 
 
+# Position d'origine d'un événement pour l'affichage (voir `AnalystAgent._localize`).
+Localizer = Callable[[OcsfEvent | None], Awaitable[OcsfEvent | None]]
+
+
 @dataclass(frozen=True)
 class _SourceView:
     name: str
@@ -168,6 +175,7 @@ class AnalystAgent(BaseAgent):
                 return Analysis(linked)  # déjà traitée : rien à refaire, rien à notifier
             event, origin = await _load_event(session, org, alert.raw_event_id)
             source = await _load_source(session, org, alert.source_id)
+            event = await self._localize(event, demo=source.is_demo)
             entities = entities_of(event, _ip(alert))
             finding = _finding_key(alert, event)
             if finding is not None:
@@ -181,7 +189,15 @@ class AnalystAgent(BaseAgent):
                     session, org, incident_id, finding
                 )
                 raised = await _attach(
-                    session, org, incident_id, alert, event, source, entities, self.text
+                    session,
+                    org,
+                    incident_id,
+                    alert,
+                    event,
+                    source,
+                    entities,
+                    self.text,
+                    partial(self._localize, demo=source.is_demo),
                 )
                 notify = raised or not reemitted
                 created = False
@@ -195,6 +211,10 @@ class AnalystAgent(BaseAgent):
             if event is not None:
                 await self._record_attack(session, org, incident_id, alert, source, event)
         return Analysis(incident_id, created=created, attached=not created, notify=notify)
+
+    async def _localize(self, event: OcsfEvent | None, *, demo: bool) -> OcsfEvent | None:
+        """Position d'origine de l'événement pour l'affichage : scénario (démo) ou base locale."""
+        return await localize_event(event, demo=demo, geolocate=self.geolocate)
 
     async def _record_attack(
         self,
@@ -212,7 +232,13 @@ class AnalystAgent(BaseAgent):
         if not is_mappable_ip(ip, demo=source.is_demo):
             return
         target = region_location(source.region)
-        origin = origin_from_event(event) or await self.geolocate(ip)
+        # `event` est déjà localisé (`_localize`) : position du scénario pour la démo, de la base
+        # locale pour une source réelle. Sans endpoint pour porter la position (adresse de
+        # l'acteur seulement), une source réelle est interrogée ici ; jamais l'événement.
+        origin = origin_from_event(event)
+        endpoint = event.src_endpoint
+        if origin is None and not source.is_demo and (endpoint is None or endpoint.ip != ip):
+            origin = await self.geolocate(ip)
         if origin is None or target is None:
             return
         await _insert_attack(
@@ -405,6 +431,7 @@ async def _attach(
     source: _SourceView,
     entities: list[Entity],
     text: TemplateProvider,
+    localize: Localizer,
 ) -> bool:
     """Rattache l'alerte. Renvoie vrai si la sévérité de l'incident a monté."""
     incident = (
@@ -424,7 +451,7 @@ async def _attach(
     await _insert_timeline(session, org, incident_id, alert, source, is_trigger=False)
     await _insert_entities(session, org, incident_id, entities)
     # Le texte suit l'incident : raisons tirées des règles de TOUTES ses alertes, rien d'autre.
-    alerts, trigger_index = await _incident_alerts(session, org, incident)
+    alerts, trigger_index = await _incident_alerts(session, org, incident, localize)
     context = build_context(
         # Pas `incident.public_id` : colonne calculée par la base, expirée par le flush et
         # rechargée paresseusement (interdit en async). Même formule que la colonne.
@@ -440,7 +467,7 @@ async def _attach(
 
 
 async def _incident_alerts(
-    session: AsyncSession, org: uuid.UUID, incident: Incident
+    session: AsyncSession, org: uuid.UUID, incident: Incident, localize: Localizer
 ) -> tuple[list[AlertFacts], int]:
     """Le déclencheur et les alertes les plus récentes de l'incident, avec leur événement OCSF
     (None s'il a été purgé). Renvoie aussi la position du déclencheur dans la liste."""
@@ -473,7 +500,9 @@ async def _incident_alerts(
         r for r in recent if not trigger_rows or r[0].id != trigger_rows[0][0].id
     ]
     facts = [
-        _alert_facts(row[0], parse_ocsf(row[1]) if row[1] is not None else None, row[2])
+        _alert_facts(
+            row[0], await localize(parse_ocsf(row[1]) if row[1] is not None else None), row[2]
+        )
         for row in rows
     ]
     if not trigger_rows:  # incident sans déclencheur connu : le plus ancien en tient lieu
