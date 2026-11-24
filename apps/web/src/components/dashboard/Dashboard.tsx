@@ -7,6 +7,9 @@ import { MapPreview } from "@/components/molecules/MapPreview";
 import { MetricCard } from "@/components/molecules/MetricCard";
 import { NightSummary } from "@/components/molecules/NightSummary";
 import { buildMetrics } from "@/lib/adapters";
+import { api } from "@/lib/api/browser";
+import { loadDashboard } from "@/lib/api/loaders";
+import { anyEvent, useLive } from "@/lib/realtime/live";
 import type { ApiMetrics, ApiNight } from "@/lib/types";
 import type { Incident } from "@/lib/view-types";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
@@ -33,7 +36,9 @@ interface DashboardProps {
   now: string;
 }
 
-export function Dashboard({ night, metrics, incidents, now }: DashboardProps) {
+export function Dashboard(initial: DashboardProps) {
+  // Rechargé sur tout événement du flux (incident ou source) et sur `reset`.
+  const { night, metrics, incidents, now } = useLive(initial, () => loadDashboard(api.get), anyEvent);
   const reduced = usePrefersReducedMotion();
   const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
 

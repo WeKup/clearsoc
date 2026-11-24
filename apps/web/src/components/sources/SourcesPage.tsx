@@ -4,6 +4,9 @@ import { useState } from "react";
 import { KeyRound, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/atoms/Button";
 import { SourceCard } from "@/components/molecules/SourceCard";
+import { api } from "@/lib/api/browser";
+import { loadSources } from "@/lib/api/loaders";
+import { sourceEvent, useLive } from "@/lib/realtime/live";
 import type { ApiConnector } from "@/lib/types";
 import type { Source } from "@/lib/view-types";
 import { AddSourceModal } from "./AddSourceModal";
@@ -24,7 +27,14 @@ type Dialog =
   | null;
 
 export function SourcesPage({ initialSources, connectors, webhookBaseUrl }: SourcesPageProps) {
-  const [sources, setSources] = useState(initialSources);
+  // Rechargées sur `source.updated` ; les ajouts et remplacements locaux s'appliquent aussitôt.
+  const live = useLive(initialSources, () => loadSources(api.get), sourceEvent);
+  const [sources, setSources] = useState(live);
+  const [seen, setSeen] = useState(live);
+  if (live !== seen) {
+    setSeen(live);
+    setSources(live);
+  }
   const [dialog, setDialog] = useState<Dialog>(null);
   const initialIds = new Set(initialSources.map((s) => s.id));
   const close = () => setDialog(null);

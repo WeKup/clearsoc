@@ -5,9 +5,13 @@ explicite), à l'heure de l'application (`now`, passé en paramètre).
 
 Nuit (D-6) : la dernière nuit ÉCOULÉE, de 23h à 8h dans le fuseau de l'utilisateur. Avant
 8h, c'est donc la nuit précédente : le résumé du matin reste stable toute la journée.
-`critical` / `warning` = incidents détectés (créés) dans la fenêtre, quel que soit leur
-statut actuel. `safeSources` = sources actives, en ligne ou en synchro, sans incident
-critique ni warning déclenché par elles pendant la fenêtre.
+`critical` / `warning` = incidents dont l'événement (`first_seen`) OU la réception
+(`created_at`) tombe dans la fenêtre, comptés une seule fois, quel que soit leur statut actuel :
+un rejeu ou un rattrapage d'historique compte à la date des faits, et un expéditeur ne peut pas
+cacher un incident en le datant dans le passé (son heure est de plus ramenée à la réception
+quand elle est dans le futur, `clearsoc_connectors.ingest.clamp_future`). `safeSources` =
+sources actives, en ligne ou en synchro, sans incident critique ni warning déclenché par elles
+pendant la fenêtre.
 
 Métriques, depuis le journal `incident_activity`, en UNE requête SQL (2.8 C) :
 - un incident est actif à l'instant t s'il a une ligne `created` à t ou avant, et aucune
@@ -25,7 +29,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import and_, case, exists, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clearsoc_db.models import Incident, IncidentActivity, Source, User
@@ -59,13 +63,25 @@ def last_night(now: datetime, zone: ZoneInfo) -> tuple[datetime, datetime]:
     return start.astimezone(UTC), end.astimezone(UTC)
 
 
+def _in_night(start: datetime, end: datetime) -> ColumnElement[bool]:
+    """Un incident est de la nuit si l'événement OU la réception y tombe (une seule fois).
+
+    L'heure de l'événement (`first_seen`) vient de l'expéditeur : seule, elle permettrait de
+    cacher un incident du briefing en le datant dans le passé. La réception (`created_at`) est
+    celle de ClearSOC. Un rejeu ou un rattrapage d'historique compte à la date des faits.
+    """
+    return or_(
+        and_(Incident.first_seen >= start, Incident.first_seen < end),
+        and_(Incident.created_at >= start, Incident.created_at < end),
+    )
+
+
 async def _night(
     session: AsyncSession, org: uuid.UUID, start: datetime, end: datetime
 ) -> dict[str, Any]:
     in_window = and_(
         Incident.organization_id == org,
-        Incident.created_at >= start,
-        Incident.created_at < end,
+        _in_night(start, end),
         Incident.severity.in_(ALERTING),
     )
     grouped = await session.execute(
@@ -82,8 +98,7 @@ async def _night(
     alerting_source = exists().where(
         Incident.organization_id == org,
         Incident.trigger_source_id == Source.id,
-        Incident.created_at >= start,
-        Incident.created_at < end,
+        _in_night(start, end),
         Incident.severity.in_(ALERTING),
     )
     safe = (

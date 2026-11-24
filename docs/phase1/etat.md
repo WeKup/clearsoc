@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-24, étape 3.4 terminée (simulateur). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-24, étape 3.5 terminée (A, B, C ; rien commité). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -16,7 +16,9 @@ Faite aussi : **3.3** géolocalisation locale (DB-IP Lite, mmdb en mémoire proj
 
 Faite aussi : **3.4** simulateur (`python -m scripts.simulate <scénario> [--speed N] [--reset]`), client de l'API publique et du webhook signé, source de démo créée par `POST /sources` (`demo: true`, mode `DEMO_MODE`), migration 0013 (`is_demo` écrit à la création seulement et immuable, `purge_demo_data`, remise à 1000 du compteur). Suite : 2 102 tests verts, 4 xfail, 4 désélectionnés (`live_*`). Commité en un seul commit (3.4).
 
-Reste : 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+En cours : **3.5** front. **Partie A faite** (client API, auth, sécurité ; détails : decisions.md, « Étape 3.5 — Partie A ») : `lib/api/` (`client.ts` navigateur, `server.ts` écrans serveur, `refresh.ts` refresh sérialisé Web Locks + repli BroadcastChannel, `csrf.ts` seul lecteur de cookie), `src/proxy.ts` (CSP à nonce, webhook en 404, `/login` ou `/resume`), réécritures en liste blanche dans `next.config.mjs`, groupes `app/(app)` et `app/(auth)` (`/login`, `/register`, `/resume`). Tests front : `npm test` dans `apps/web` (Vitest, 115 verts) ; bout en bout contre la vraie API : `e2e/live/` (`npx playwright test -c playwright.live.config.ts`, 7 verts, stack démarrée à part). Rien n'est commité. **3.5 FAITE (A, B, C), rien n'est commité** : client API et sécurité (A), écrans branchés et Next 16.4.5 (B), temps réel SSE, `--anchor last-night`, `npm audit` à 0 (C). Détails : decisions.md, « Étape 3.5 — Parties A, B, C ». Tests front : `npm test` dans `apps/web` (155) ; bout en bout contre la vraie API : `e2e/live/` (`npx playwright test -c playwright.live.config.ts`, 19). **Écran visuel : les anciens tests `e2e/visual` et `e2e/dev` sont en attente de la 3.7** (`test.fixme`, références conservées) : la 3.7 reconstruira la référence sur le scénario `night` avec une horloge figée.
+
+Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
 
 ## Décisions qui comptent pour la suite
 
@@ -85,6 +87,12 @@ Reste : 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.
   - licence CC BY 4.0 : « IP Geolocation by DB-IP » en pied de la carte, `docs/NOTICE.md`, README. **Reprendre l'attribution quand le front lira l'API (3.5).**
 - **3.6 Docker, condition venue de 3.3** : la base DB-IP Lite est téléchargée **pendant la construction de l'image** par `uv run python -m scripts.refresh_geoip` (mêmes vérifications), **jamais au démarrage** : ClearSOC démarre sans réseau. Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et la désigner par `GEOIP_DATABASE`.
 - **3.6 Docker, exploitation** : ne pas activer `pgaudit.log_parameter` ni une journalisation des paramètres : le webhook envoie des valeurs de clés en paramètre lié (les réglages `log_parameter_max_length` du rôle de l'API sont à 0).
+- **3.5 front, fait en partie A** :
+  - le front ne lit que `__Host-clearsoc_csrf` ; aucun stockage navigateur (ESLint + test d'architecture) ; `react/no-danger` en erreur ;
+  - pas de refresh dans le proxy (le cookie de refresh ne lui est jamais envoyé) : `/resume` rafraîchit depuis le navigateur ;
+  - toutes les pages sont rendues à la demande (nonce de CSP) ; `style-src 'unsafe-inline'` assumé ;
+  - écrans serveur : `serverGet` (cookie d'accès seul, 401 → `/resume`, 404 → page 404) ; navigateur : `api` de `lib/api/browser.ts`.
+- **3.6 Docker, conditions venues de 3.5 A** : `API_INTERNAL_URL` fixé **au `next build`** (réécritures figées dans le build) et à l'exécution ; `APP_ORIGIN` = origine publique du front ; `TRUSTED_PROXY_HOPS=1` ; webhook exposé hors de Next ; en HTTPS, ajouter `upgrade-insecure-requests` et HSTS.
 - **3.5 front, à regarder** : les **8 vulnérabilités moyennes** de `npm audit` (`apps/web`, paquet `next` signalé) : dépendance de développement ou d'exécution, correctif disponible ou non.
 - **3.4 simulateur, fait** (détails : decisions.md, « Étape 3.4 ») :
   - **client** : API publique + webhook signé, jamais la base (sauf `--reset`, rôle de maintenance) ; ne contourne aucune protection (429 = il attend, 401 = il s'arrête) ;
@@ -130,4 +138,8 @@ Reste : 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.
 - **Jetons de test GitHub** : toujours assemblés à l'exécution (`github_support.FINE_GRAINED_TOKEN`), sinon gitleaks les signale dans le code.
 - **Heredoc dans l'outil Bash** : un texte français contenant `'` peut casser un heredoc ; écrire les fichiers avec l'outil d'écriture.
 - **botocore** : `max_attempts` compte les reprises (2 tentatives pour 1) ; écrire `total_max_attempts`. En DEBUG, botocore journalise l'en-tête `Authorization` (identifiant de clé complet).
+- **`next build` et l'avis de sécurité de Next** : le build s'arrête une fois sur deux sur un avis (next ≤ 16.4.4) ; relancer. Correctif en partie C.
+- **Captures Playwright depuis la 3.5** : les écrans exigent une session et de vraies données ; les tests `e2e/visual` et `e2e/dev` sont `test.fixme` jusqu'à la 3.7 (références `map` mises à jour en 3.5 B, les autres conservées telles quelles).
+- **Démo** : `uv run python -m scripts.simulate night --anchor last-night --reset` (widget : 2 critiques, 5 alertes). Le widget compte un incident si `first_seen` (événement) OU `created_at` (réception) tombe dans la nuit ; heure future ramenée à la réception à l ingestion. `WEBHOOK_BASE_URL` (front, serveur) = origine publique de l'API pour afficher l'URL du webhook : à régler en 3.6.
+- **Stack locale pour `e2e/live`** : Postgres (`pgvector/pgvector:pg16`) et Redis en conteneurs liés à 127.0.0.1, migrations, `python -m clearsoc_db.roles`, API avec `APP_ORIGIN=http://localhost:3100` et `DEMO_MODE=1`.
 - **Erreurs 422 d'une union discriminée** : le champ est nommé `body.<service>.<champ>` (`body.github.token`), et un champ inconnu `body.github.<inconnu>` (la clé reçue n'est pas recopiée).

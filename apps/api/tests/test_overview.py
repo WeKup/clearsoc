@@ -169,6 +169,43 @@ async def test_night_widget_counts_the_last_night(world: World) -> None:
     assert night["safeSources"] == 1
 
 
+async def test_night_counts_an_incident_by_event_time_or_by_reception_time(
+    world: World, seed_sessions: Sessions
+) -> None:
+    """Le briefing inclut un incident si l'heure de l'événement OU celle de la réception tombe
+    dans la nuit, sans double comptage. L'heure de l'événement vient de l'expéditeur : la dater
+    dans le passé ne doit pas cacher un incident reçu cette nuit."""
+    ids = world.a.incident_ids
+    async with seed_sessions() as session, session.begin():
+        # inc-1001 : événement à 06:00Z (dans la nuit), traité à 08:00Z (hors fenêtre).
+        await session.execute(
+            text("UPDATE incidents SET created_at = :t WHERE id = :id"),
+            {"t": T0, "id": ids["inc-1001"]},
+        )
+        # inc-1003 : reçu dans la nuit, mais daté de 3 jours par l'expéditeur.
+        await session.execute(
+            text("UPDATE incidents SET first_seen = :t WHERE id = :id"),
+            {"t": T0 - timedelta(days=3), "id": ids["inc-1003"]},
+        )
+    night = (await world.a.client.get(f"{PREFIX}/dashboard")).json()["night"]
+    # Les deux comptent, chacun une fois (inc-1000 à 07:00Z est hors fenêtre, inc-1002 est info).
+    assert (night["critical"], night["warning"]) == (0, 2)
+    assert sorted(i["id"] for i in night["incidents"]) == ["inc-1001", "inc-1003"]
+
+
+async def test_an_incident_outside_both_times_is_not_in_the_night(
+    world: World, seed_sessions: Sessions
+) -> None:
+    ids = world.a.incident_ids
+    async with seed_sessions() as session, session.begin():
+        await session.execute(
+            text("UPDATE incidents SET first_seen = :t, created_at = :t WHERE id = :id"),
+            {"t": T0 - timedelta(days=3), "id": ids["inc-1003"]},
+        )
+    night = (await world.a.client.get(f"{PREFIX}/dashboard")).json()["night"]
+    assert [i["id"] for i in night["incidents"]] == ["inc-1001"]
+
+
 async def test_metrics_are_raw_numbers(world: World) -> None:
     metrics = (await world.a.client.get(f"{PREFIX}/dashboard")).json()["metrics"]
     assert metrics["activeIncidents"]["value"] == 4

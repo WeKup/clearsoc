@@ -3,6 +3,7 @@
 import { useId, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, UserPlus } from "lucide-react";
+import { Badge } from "@/components/atoms/Badge";
 import { Button } from "@/components/atoms/Button";
 import { Input } from "@/components/atoms/Input";
 import { Switch } from "@/components/atoms/Switch";
@@ -93,19 +94,22 @@ function TeamSection({ members, meId }: { members: ApiMember[]; meId: string }) 
 interface ToggleRowProps {
   label: string;
   description: string;
+  /** Fonctionnalité pas encore livrée : badge « Bientôt », le réglage reste enregistrable. */
+  soon?: boolean;
   checked: boolean;
   onChange: (checked: boolean) => void;
 }
 
-function ToggleRow({ label, description, checked, onChange }: ToggleRowProps) {
+function ToggleRow({ label, description, soon = false, checked, onChange }: ToggleRowProps) {
   const uid = useId();
   const labelId = `${uid}-label`;
   const descId = `${uid}-desc`;
   return (
     <li className="flex items-center justify-between gap-4 py-4 first:pt-0 last:pb-0">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <p id={labelId} className="text-body font-medium text-fg">
+        <p id={labelId} className="flex items-center gap-2 text-body font-medium text-fg">
           {label}
+          {soon ? <Badge variant="neutral">Bientôt</Badge> : null}
         </p>
         <p id={descId} className="text-body-sm text-fg-secondary">
           {description}
@@ -152,19 +156,22 @@ function NotificationsSection({ initial }: { initial: ApiNotificationPreferences
       <ul className="divide-y divide-white/[0.06]">
         <ToggleRow
           label="E-mail"
-          description="Un résumé de chaque incident, envoyé à votre adresse."
+          description="Les envois arriveront au lancement. Votre préférence est déjà enregistrée."
+          soon
           checked={prefs.email}
           onChange={(v) => change("email", v)}
         />
         <ToggleRow
           label="Slack"
-          description="Les alertes dans le canal #sec-alerts, dès leur détection."
+          description="Les envois arriveront au lancement. Votre préférence est déjà enregistrée."
+          soon
           checked={prefs.slack}
           onChange={(v) => change("slack", v)}
         />
         <ToggleRow
           label="Critiques uniquement"
-          description="Ne vous notifier que pour les incidents de niveau Critique."
+          description="S'appliquera aux envois à venir : ne vous notifier que pour les incidents critiques."
+          soon
           checked={prefs.criticalOnly}
           onChange={(v) => change("criticalOnly", v)}
         />

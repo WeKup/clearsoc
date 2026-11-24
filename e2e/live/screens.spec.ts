@@ -60,8 +60,9 @@ test("captures de chaque écran (comparaison manuelle aux références)", async 
 test("dashboard : widget, métriques et feed viennent de l'API ; sources de démo", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Pendant que tu dormais")).toBeVisible();
-  // Le scénario est ancré sur « maintenant » : hors fenêtre 23h → 8h, la nuit est calme.
-  await expect(page.getByText("Nuit calme")).toBeVisible();
+  // Scénario rejoué avec --anchor last-night : tous les incidents tombent dans la nuit 23h → 8h.
+  await expect(page.getByText("2 incidents critiques")).toBeVisible();
+  await expect(page.getByText("5 alertes à checker")).toBeVisible();
   await expect(page.getByRole("feed", { name: "Incidents récents" }).getByRole("article").first()).toBeVisible();
   await expect(page.getByText("Incidents actifs")).toBeVisible();
   await page.goto("/sources");
@@ -216,4 +217,46 @@ test("hostile : source et événement aux valeurs hostiles, rien ne s'exécute",
   await page.waitForTimeout(800);
   expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
   expect(dialogs).toEqual([]);
+});
+
+test("temps réel : un changement fait ailleurs apparaît sans rechargement", async ({ page, context }) => {
+  const href = await openIncident(page);
+  const other = await context.newPage();
+  await page.goto(href);
+  await other.goto(href);
+  await expect(page.getByText("Ouvert", { exact: true })).toBeVisible();
+  // Attend que le flux soit ouvert (chaque page garde une connexion).
+  await page.waitForTimeout(1500);
+
+  await other.getByRole("button", { name: "Acknowledge" }).click();
+  await expect(other.getByText("Pris en charge").first()).toBeVisible();
+  // L'autre onglet n'a pas rechargé : le flux l'a mis à jour.
+  await expect(page.getByText("Pris en charge").first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: "Acknowledge" })).toBeDisabled();
+});
+
+test("temps réel : une source créée apparaît dans la liste d'un autre onglet", async ({ page, context }) => {
+  await page.goto("/sources");
+  const other = await context.newPage();
+  await other.goto("/sources");
+  await page.waitForTimeout(1500);
+  const name = `Live ${randomBytes(3).toString("hex")}`;
+  await other.getByRole("button", { name: "Ajouter une source" }).click();
+  await other.getByRole("button", { name: "Webhook" }).click();
+  await other.getByLabel("Nom", { exact: true }).fill(name);
+  await other.getByRole("button", { name: "Créer" }).click();
+  await expect(other.getByRole("textbox", { name: "Secret de signature" })).toBeVisible();
+  await expect(page.getByText(name)).toBeVisible({ timeout: 10_000 });
+});
+
+test("session.ended : session révoquée ailleurs, retour à la connexion", async ({ page, context }) => {
+  await page.goto("/incidents");
+  await page.waitForTimeout(1500);
+  // Déconnexion depuis un autre onglet : la session et les cookies tombent partout.
+  const other = await context.newPage();
+  await other.goto("/settings");
+  await other.getByRole("button", { name: "Se déconnecter" }).click();
+  await other.waitForURL(/\/login/);
+  // Le flux de l'onglet resté ouvert se termine (au plus un heartbeat) : connexion, sans boucle.
+  await page.waitForURL(/\/login/, { timeout: 40_000 });
 });

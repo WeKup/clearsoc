@@ -5,6 +5,15 @@ import { expect, test } from "@playwright/test";
  * pour ESLint (react-hooks/set-state-in-effect) à l'étape 2.2.
  */
 
+/**
+ * EN ATTENTE DE LA 3.7. Les écrans exigent désormais une session et de vraies données de l'API
+ * (numéros d'incident inc-1000…, heures du simulateur) : ces références, prises sur les données
+ * de démo du front, ne peuvent plus passer. La 3.7 reconstruira la référence visuelle sur le
+ * scénario `night` (`--anchor last-night`) avec une horloge figée. Les fichiers de référence
+ * sont conservés tels quels (ils servent à la comparaison manuelle) : ne pas les mettre à jour.
+ */
+test.fixme(true, "En attente de la 3.7 : référence visuelle à reconstruire sur le scénario night");
+
 test.describe("palette de commandes", () => {
   test("repart de zéro à chaque ouverture", async ({ page }) => {
     await page.goto("/");

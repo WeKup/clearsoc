@@ -18,6 +18,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import redis.asyncio as aioredis
@@ -34,6 +35,27 @@ log = logging.getLogger("clearsoc.ingest")
 
 # Type d'événement propre au connecteur (« dependabot.alert.created », « webhook.event »…).
 _EVENT_TYPE = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,63}")
+
+
+# L'heure d'un événement vient de l'expéditeur. Au-delà de cette tolérance (horloges qui
+# dérivent), une heure dans le futur n'est pas crédible : elle est ramenée à l'heure de réception.
+FUTURE_TOLERANCE = timedelta(minutes=5)
+
+
+def clamp_future(event: OcsfEvent, received_at: datetime) -> OcsfEvent:
+    """Ramène à `received_at` les heures (`time`, `start_time`, `end_time`) trop loin dans le futur.
+
+    Sans cela, un expéditeur pourrait dater un incident dans un futur lointain pour le sortir du
+    briefing et des fenêtres de temps. Le passé n'est jamais modifié : un rattrapage d'historique
+    garde la date des faits. Le payload brut reste tel que reçu.
+    """
+    limit = received_at + FUTURE_TOLERANCE
+    changes = {
+        name: received_at
+        for name in ("time", "start_time", "end_time")
+        if (value := getattr(event, name)) is not None and value > limit
+    }
+    return event.model_copy(update=changes) if changes else event
 
 
 @dataclass(frozen=True)
@@ -53,11 +75,17 @@ async def ingest(
     event: OcsfEvent,
     event_type: str,
     origin: IncidentOrigin = IncidentOrigin.LIVE,
+    received_at: datetime | None = None,
 ) -> uuid.UUID:
-    """Écrit l'événement puis le publie. Renvoie l'identifiant du `raw_event` créé."""
+    """Écrit l'événement puis le publie. Renvoie l'identifiant du `raw_event` créé.
+
+    `received_at` (défaut : maintenant) sert à ramener une heure d'événement future à la
+    réception (`clamp_future`).
+    """
     if not _EVENT_TYPE.fullmatch(event_type):
         raise ValueError("type d'événement invalide")
     check_raw_payload(payload)
+    event = clamp_future(event, received_at or datetime.now(UTC))
 
     raw_event_id = uuid.uuid4()
     async with tenant_session(sessions, source.organization_id) as session:

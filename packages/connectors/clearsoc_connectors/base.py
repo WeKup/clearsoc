@@ -375,6 +375,7 @@ class BaseConnector(ABC):
             event=event,
             event_type=record.event_type,
             origin=origin,
+            received_at=self.context.clock(),
         )
         return True
 

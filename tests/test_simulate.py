@@ -30,6 +30,7 @@ from scripts.simulate import (
     SimulationError,
     Simulator,
     allowed_scenario,
+    last_night_anchor,
     plan,
     rebase,
 )
@@ -254,6 +255,54 @@ def test_the_plan_keeps_the_hour_order_of_the_scenario() -> None:
     assert [s.payload["metadata"]["original_event_id"] for s in steps] == [
         e.event.metadata.original_event_id for e in scenario.events
     ]
+
+
+# --- Ancrage dans la nuit précédente (--anchor last-night) -------------------------------
+
+
+def test_last_night_ends_half_an_hour_before_the_morning_window_closes() -> None:
+    # Hiver (UTC+1) : la fenêtre 23h → 8h locale s'arrête à 07:00 UTC ; l'ancre tombe 30 min avant.
+    assert last_night_anchor(datetime(2027, 1, 15, 14, 0, tzinfo=UTC), "Europe/Paris") == datetime(
+        2027, 1, 15, 6, 30, tzinfo=UTC
+    )
+    # Avant 8h locale, la dernière nuit ÉCOULÉE est celle d'avant.
+    assert last_night_anchor(datetime(2027, 1, 15, 5, 0, tzinfo=UTC), "Europe/Paris") == datetime(
+        2027, 1, 14, 6, 30, tzinfo=UTC
+    )
+    # Été (UTC+2) : la fenêtre s'arrête à 06:00 UTC.
+    assert last_night_anchor(datetime(2027, 7, 15, 14, 0, tzinfo=UTC), "Europe/Paris") == datetime(
+        2027, 7, 15, 5, 30, tzinfo=UTC
+    )
+
+
+def test_an_unknown_timezone_is_refused() -> None:
+    with pytest.raises(SimulationError):
+        last_night_anchor(NOW, "Mars/Olympus")
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_the_anchored_plan_keeps_the_gaps_and_only_dates_events_in_the_past(name: str) -> None:
+    scenario = load_scenario(name)
+    anchor_at = last_night_anchor(NOW, "Europe/Paris")
+    steps = plan(scenario, now=NOW, speed=60, anchor_at=anchor_at)
+    times = [event_time(s.payload) for s in steps]
+    originals = [e.event.time for e in scenario.events]
+    assert max(times) < NOW
+    for index in range(1, len(steps)):
+        assert times[index] - times[index - 1] == originals[index] - originals[index - 1]
+        assert steps[index].delay == pytest.approx(
+            (originals[index] - originals[index - 1]).total_seconds() / 60
+        )
+    assert times[-1] == anchor_at - (scenario.anchor - originals[-1])
+
+
+def test_the_night_scenario_fits_inside_the_night_window() -> None:
+    """Toutes les heures de `night` tombent dans 23h → 8h (Paris), sans toucher aux écarts."""
+    scenario = load_scenario("night")
+    now = datetime(2027, 1, 15, 14, 0, tzinfo=UTC)
+    steps = plan(scenario, now=now, speed=3600, anchor_at=last_night_anchor(now, "Europe/Paris"))
+    start, end = datetime(2027, 1, 14, 22, 0, tzinfo=UTC), datetime(2027, 1, 15, 7, 0, tzinfo=UTC)
+    assert all(start <= event_time(s.payload) < end for s in steps)
 
 
 # --- Faux serveur --------------------------------------------------------------------------

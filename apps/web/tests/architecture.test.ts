@@ -102,6 +102,12 @@ describe("un seul point d'accès", () => {
     expect(calls).toEqual([]);
   });
 
+  it("EventSource n'est ouvert que par le fournisseur temps réel", () => {
+    expect(offenders(/new\s+EventSource\s*\(/, SOURCES, { comments: false })).toEqual([
+      "src/lib/realtime/live.tsx",
+    ]);
+  });
+
   it("la route du webhook n'est jamais appelée par le front", () => {
     // `ingestPath` (contrat) sert à afficher l'URL du webhook à l'utilisateur, pas à l'appeler.
     const calls = offenders(/["'`][^"'`]*\/ingest/i, SOURCES, { comments: false });

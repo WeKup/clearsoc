@@ -28,7 +28,7 @@ La numérotation des étapes du plan (8 étapes par prompt) fait foi. Les fichie
 | D-3 | `dedupe_hash = H(org, source, class_uid, activity, src_ip ou "-", resource.uid ou id d'origine, ts/5 min)`, unique sur `(organization_id, dedupe_hash)`. Le brute force est compté avant la dédup (compteur Redis par org et IP). |
 | D-4 | `organization_id NOT NULL` et RLS sur toutes les tables métier. Tables `memberships(user, org, role)` et `invitations`. `register` crée l'utilisateur et son organisation. |
 | D-5 | `public_id` `inc-NNNN` par organisation, à partir de 1000, UUID interne en clé primaire. **Ajout** : séquence sans course, par un compteur par organisation verrouillé (`UPDATE … RETURNING` sur une ligne de compteur), jamais `max()+1`. Test avec des créations concurrentes. |
-| D-6 | `users.timezone` (défaut `Europe/Paris`). La fenêtre court de 23h à 8h, heure locale, de la dernière nuit. Les compteurs portent sur les incidents détectés pendant la fenêtre. `safeSources` = sources online/syncing sans incident critique ni warning pendant la fenêtre. |
+| D-6 | `users.timezone` (défaut `Europe/Paris`). La fenêtre court de 23h à 8h, heure locale, de la dernière nuit. **Règle finale (3.5 C)** : un incident est compté dans la nuit si l'heure de son événement (`first_seen`) OU celle de sa réception (`created_at`) tombe dans la fenêtre, une seule fois ; une heure d'événement dans le futur (au-delà de 5 minutes) est ramenée à la réception à l'ingestion (`clamp_future`). Voir « Étape 3.5 — Partie C ». `safeSources` = sources online/syncing sans incident critique ni warning pendant la fenêtre. |
 | D-7 | `/dashboard` renvoie des nombres bruts. La mise en forme se fait côté front. |
 | D-8 | `IncidentDetail` plat + `status`. Adaptateur dans `lib/api.ts`. Tests de contrat contre un JSON Schema généré depuis les types TS. |
 | D-9 | Modifications de composants autorisées selon la liste du plan (props et branchement uniquement, aucun changement visuel). |
@@ -1480,7 +1480,6 @@ supprimé d'abord) ; cas ajouté à `test_demo_reset.py` (échec reproduit), pui
 - `DEMO_MODE=1` : l'API écrit un WARNING clair au démarrage (`create_app`, logger `clearsoc.api`),
   testé avec et sans.
 
-
 ## Étape 3.5 — Partie A : client API, authentification, sécurité du front (2026-11-24)
 
 ### Tests écrits avant le code
@@ -1640,3 +1639,36 @@ Après implémentation : 115 tests verts. Plus 7 tests de bout en bout contre la
 - Création GitHub/AWS par l'interface non rejouée de bout en bout (le poller aurait appelé GitHub/AWS avec de faux identifiants) ; couverte par les tests de l'API.
 - Les descriptions des réglages E-mail et Slack promettent des envois qui n'existent pas en Phase 1 (texte inchangé).
 - Le SSE (rechargement temps réel, `session.ended`) vient en partie C.
+
+## Étape 3.5 — Partie C : temps réel et finitions (2026-11-24)
+
+### Temps réel (`GET /api/v1/stream`)
+- `lib/realtime/stream.ts` (machine à états, sans DOM, testée avec un faux EventSource : 18 tests) et `lib/realtime/live.tsx` (`RealtimeProvider`, un seul flux par onglet, posé dans le layout des écrans ; hook `useLive`). Seul `live.tsx` ouvre un `EventSource` (test d'architecture). Les cookies de session partent d'eux-mêmes, rien n'est lu ni mis dans l'URL.
+- **Messages validés** : `{type, id}` exactement (deux clés), type cohérent avec l'événement, `inc-NNNN` pour un incident, UUID pour une source. Tout le reste est ignoré (JSON invalide, champ en trop, type inconnu).
+- **Rechargement ciblé** (mêmes chargeurs que le rendu serveur, `lib/api/loaders.ts`) : dashboard sur tout événement ; liste des incidents sur `incident.*` ; détail d'un incident seulement pour SON identifiant ; sources sur `source.updated` ; **`/attacks` relu sur `incident.created` / `incident.updated`** (pas d'événement d'attaque). Relectures regroupées (150 ms), jamais en parallèle ; une erreur garde les données affichées. `reset` : tout recharger.
+- **Reconnexion** : 1 s, 2 s, 4 s… plafonnée à 30 s (+ léger aléa), remise à zéro à la première connexion réussie. Le front gère la reconnexion lui-même (le navigateur ne rouvre pas un flux refusé en 401/429). **Après une coupure, la reconnexion recharge tout** : `EventSource` ne peut pas envoyer `Last-Event-ID` à la main, les événements manqués ne sont donc pas rejoués.
+- **`session.ended`** : UNE tentative de refresh, puis `/login` s'il échoue. Si le flux se termine de nouveau moins d'une minute après un refresh réussi (un jeton dure 15 min), retour direct à `/login`, pas de boucle (testé).
+- **Constat de l'e2e** : un flux refusé en 401 (cookies partis) est vu par `EventSource` comme une simple erreur, et la reconnexion bouclait sans fin. **Sonde de session** : dès la 2e erreur d'affilée, une requête authentifiée ordinaire (`GET /me`) ; son 401 passe par le client (refresh, puis `/login`), une panne réseau est ignorée (jamais de déconnexion sur une panne).
+- Vérifié de bout en bout à travers la réécriture Next (pas de mise en tampon constatée) : statut changé dans un onglet = mis à jour dans l'autre sans rechargement ; source créée = visible ailleurs ; session révoquée ailleurs = retour à `/login`.
+
+### Réglages (demande de Maxime)
+- E-mail, Slack et « Critiques uniquement » : badge « Bientôt », préférence enregistrable, texte « Les envois arriveront au lancement. Votre préférence est déjà enregistrée. » (aucune promesse d'un envoi qui n'existe pas).
+- Sidebar : nom complet au survol (`title`) ; le simulateur nomme désormais le compte de démo « Démo » (un compte déjà créé garde son nom).
+
+### Simulateur : `--anchor last-night` (demande de Maxime)
+- `python -m scripts.simulate night --anchor last-night [--timezone Europe/Paris]` : la fin du scénario tombe 30 minutes avant 8 h (heure locale) de la dernière nuit écoulée, les écarts relatifs sont conservés. Seule l'heure de l'**événement** est dans le passé : signature et horodatage du webhook restent ceux de l'envoi (fenêtre de ±5 min inchangée, rien n'est contourné). Défaut de la commande `--anchor now` ; **README : la commande de démo est `night --anchor last-night --reset`**.
+- **Écart d'API (validé par Maxime, avec protection)** : le widget comptait par `incidents.created_at` (heure du TRAITEMENT), donc un rejeu ancré dans la nuit passée donnait 0 / 0. L'heure de l'événement vient de l'expéditeur : seule, elle permettrait de cacher un incident du briefing en le datant dans le passé. **Règle** : un incident est compté dans la nuit (compteurs, liste, `safeSources`) si `first_seen` (événement) **OU** `created_at` (réception) tombe dans la fenêtre, **une seule fois** (un seul `WHERE … OR`, pas de somme). Un rejeu ou un rattrapage d'historique compte à la date des faits, un incident reçu cette nuit compte même daté de 3 jours.
+- **Heure future** : à l'ingestion (`clearsoc_connectors.ingest.clamp_future`), `time`, `start_time` et `end_time` au-delà de `reception + 5 min` (`FUTURE_TOLERANCE`) sont ramenés à l'heure de réception (le payload brut reste tel que reçu). Le passé n'est jamais modifié. La réception vient de l'horloge de l'appelant (`received_at` : webhook = heure de la requête, connecteurs = `context.clock`, défaut = maintenant).
+- **Tests écrits avant** (rouges, puis verts) : `test_ingest_clock.py` (6, sans Docker), `test_an_event_dated_in_the_future_is_stored_at_the_reception_time`, `test_night_counts_an_incident_by_event_time_or_by_reception_time` (incident reçu cette nuit mais daté de 3 jours : présent ; événement dans la nuit mais reçu le matin : présent ; chacun une fois), `test_an_incident_outside_both_times_is_not_in_the_night`, `test_night_anchored_on_last_night_fills_the_morning_briefing` (night ancré : 2 critiques, 5 alertes, 7 incidents).
+- **Limite** : un expéditeur peut toujours dater un incident dans le passé ; il reste compté s'il est reçu dans la fenêtre, mais pas s'il est reçu hors fenêtre (alors le briefing ne le montre pas, la liste des incidents le montre). Une heure dans le passé n'est pas « corrigée » : un rattrapage d'historique légitime en dépend.
+- Mesuré : scénario `night` ancré → 2 critiques, 5 alertes, 7 incidents, comme avec l'ancrage « maintenant ». Les règles (brute force, corrélation) ne dépendent pas de l'heure absolue : elles travaillent sur les écarts (tests des scénarios et golden inchangés, plan testé : mêmes écarts, jamais dans le futur, tout dans 23h → 8h).
+
+### Captures visuelles
+- Les anciennes références (`e2e/visual`, `e2e/dev`) ne peuvent plus passer (session et données réelles exigées). **Pas supprimées** : marquées `test.fixme` « En attente de la 3.7 », fichiers de référence conservés pour la comparaison manuelle. **La 3.7 reconstruira la référence visuelle sur le scénario `night` (`--anchor last-night`), avec une horloge figée.**
+
+### npm audit
+- Départ : 8 moyennes. `next` (7 avis) corrigé par la montée en 16.4.5 (partie B). Reste 1 chaîne **de développement** (`typescript-eslint` → `minimatch` < 11.0.8, déni de service par glob, jamais livrée ni exécutée en production) : `npm audit fix` sans `--force` l'a réglée (typescript-eslint 8.74, minimatch 11.0.9). **0 vulnérabilité.** tsc, lint, tests et build revérifiés.
+
+### Vérifications finales
+- Front : `tsc`, lint, 155 tests Vitest, `next build`. E2E live : 19 tests (auth 7, écrans 12) contre la vraie API. gitleaks : aucune fuite (une fausse clé d'un test e2e, assemblée à l'exécution). Python : voir le rapport final.
+- **`test_poller_stops_on_request`** : échec unique sous charge (arrêt attendu en 1 s) ; le délai passe à 20 s (l'arrêt attend la fin du tour en cours), le test reste une vérification d'arrêt.

@@ -48,14 +48,17 @@ base. Aucun appel vers GitHub ou AWS. Les adresses IP viennent des plages de doc
 # 1. Le serveur doit être en mode démo (API) : DEMO_MODE=1. Jamais en production.
 # 2. Choisir le mot de passe du compte de démo (il n'est écrit nulle part) :
 export CLEARSOC_DEMO_PASSWORD='...'                 # PowerShell : $env:CLEARSOC_DEMO_PASSWORD = '...'
-# 3. Rejouer une nuit, 3 600 fois plus vite que le temps réel (défaut) :
-uv run python -m scripts.simulate night
-uv run python -m scripts.simulate exposed-key --speed 60
-uv run python -m scripts.simulate night --reset      # efface la démo, puis rejoue
+# 3. Commande de démo : la nuit simulée est placée dans la NUIT PRÉCÉDENTE (23h → 8h), pour que
+#    « Pendant que tu dormais » affiche 2 critiques et 5 à vérifier, 3 600 fois plus vite :
+uv run python -m scripts.simulate night --anchor last-night --reset
+# Autres usages :
+uv run python -m scripts.simulate exposed-key --speed 60      # événements datés « maintenant »
+uv run python -m scripts.simulate night --anchor last-night --timezone America/New_York
 ```
 
 Se connecter ensuite à l'application avec `demo@clearsoc.example` (ou `CLEARSOC_DEMO_EMAIL`) et le
-mot de passe choisi. Résultats attendus : `night` donne 2 incidents critiques et 5 à surveiller,
+mot de passe choisi. Résultats attendus (avec `--anchor last-night`, le fuseau du compte étant
+Europe/Paris par défaut) : `night` donne 2 incidents critiques et 5 à surveiller,
 `exposed-key` un seul incident critique, `quiet` aucun (« Nuit calme »).
 
 - **Rejouer** : sans `--reset`, le simulateur refuse de rejouer si des incidents existent déjà
@@ -63,9 +66,14 @@ mot de passe choisi. Résultats attendus : `night` donne 2 incidents critiques e
   compte, jamais une donnée réelle ; il demande `DATABASE_MAINTENANCE_URL` (rôle de maintenance)
   et remet les numéros d'incident à 1000, pour retrouver les mêmes textes. Dans le conteneur des
   agents : `docker compose exec agents python -m scripts.simulate night --reset`.
-- **Rythme** : l'écart entre événements est conservé, les heures sont recalées pour que la fin de
-  la nuit tombe sur « maintenant » (fenêtre de ±5 minutes du webhook). `--speed N` divise les
-  attentes entre deux envois. Sur une limite de débit (429), le simulateur attend et renvoie : les
+- **Ancrage** : `--anchor now` (défaut de la commande) recale les heures pour que la fin du
+  scénario tombe sur « maintenant » ; `--anchor last-night` les place dans la dernière nuit
+  écoulée (23h → 8h, fuseau du compte, `--timezone`), à 8h moins 30 minutes pour la fin du
+  scénario. Les écarts entre événements sont conservés. Seule l'heure de l'**événement** est dans
+  le passé : la signature et l'horodatage du webhook restent ceux de l'envoi (fenêtre de ±5
+  minutes inchangée). Le widget compte un incident si l'heure de son événement OU celle de sa réception tombe dans la nuit (une fois) ; une heure d'événement dans le futur est ramenée à la réception.
+- **Rythme** : `--speed N` divise les attentes entre deux envois ; `--speed N` divise les
+  Sur une limite de débit (429), le simulateur attend et renvoie : les
   limites ne sont jamais relevées pour lui.
 - **Compte dédié** : utilisez-le pour la démo uniquement. Les sources de démo sont marquées à la
   création (`is_demo`), un drapeau que rien ne peut modifier ensuite.

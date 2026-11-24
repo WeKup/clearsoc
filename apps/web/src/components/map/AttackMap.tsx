@@ -4,6 +4,9 @@ import { useMemo, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { SEVERITY_RANK } from "@/lib/severity";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
+import { api } from "@/lib/api/browser";
+import { loadAttacks } from "@/lib/api/loaders";
+import { incidentEvent, useLive } from "@/lib/realtime/live";
 import { PERIOD_HOURS, type Attack, type AttackType, type Period } from "@/lib/attack-types";
 import { AttackCanvas } from "./AttackCanvas";
 import { AttackPanel } from "./AttackPanel";
@@ -39,7 +42,9 @@ interface AttackMapProps {
 }
 
 /** Pleine hauteur sous le header, sans scroll de page : filtres, carte, panneau latéral. */
-export function AttackMap({ attacks: allAttacks, now }: AttackMapProps) {
+export function AttackMap(initial: AttackMapProps) {
+  // Pas d'événement « attaque » dans le flux : /attacks est relu quand un incident change.
+  const { attacks: allAttacks, now } = useLive(initial, () => loadAttacks(api.get), incidentEvent);
   const [period, setPeriod] = useState<Period>("7d");
   const [type, setType] = useState<TypeFilter>("all");
   const [severity, setSeverity] = useState<SeverityFilter>("all");

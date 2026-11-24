@@ -62,6 +62,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 
@@ -87,6 +88,12 @@ MAX_RATE_LIMIT_RETRIES = 10
 MAX_RETRY_AFTER = 120.0
 DEFAULT_RETRY_AFTER = 5.0
 REQUEST_TIMEOUT = 20.0
+# Fenêtre de « Pendant que tu dormais » (D-6) : 23h → 8h, heure locale du compte.
+NIGHT_END_HOUR = 8
+DEFAULT_TIMEZONE = "Europe/Paris"
+# L'ancre « last-night » tombe ainsi avant la fin de la fenêtre : toute la nuit simulée y tient.
+ANCHOR_MARGIN = timedelta(minutes=30)
+ANCHORS = ("now", "last-night")
 
 
 class SimulationError(RuntimeError):
@@ -152,6 +159,22 @@ def rebase(event: Mapping[str, Any], delta: timedelta) -> dict[str, Any]:
     return shifted
 
 
+def last_night_anchor(now: datetime, timezone: str = DEFAULT_TIMEZONE) -> datetime:
+    """Où poser la fin de la nuit simulée pour qu'elle tombe dans la dernière nuit ÉCOULÉE.
+
+    La fenêtre court de 23h à 8h dans le fuseau du compte ; l'ancre est posée 30 minutes avant
+    8h, pour que les événements du scénario (qui précèdent son ancre) restent dans la fenêtre.
+    """
+    try:
+        zone = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise SimulationError(f"fuseau horaire inconnu : {timezone}") from None
+    local = now.astimezone(zone)
+    day = local.date() if local.hour >= NIGHT_END_HOUR else local.date() - timedelta(days=1)
+    end = datetime(day.year, day.month, day.day, NIGHT_END_HOUR, tzinfo=zone)
+    return (end - ANCHOR_MARGIN).astimezone(UTC)
+
+
 @dataclass(frozen=True)
 class Step:
     source_key: str
@@ -159,13 +182,16 @@ class Step:
     payload: dict[str, Any]
 
 
-def plan(scenario: Scenario, *, now: datetime, speed: float) -> list[Step]:
+def plan(
+    scenario: Scenario, *, now: datetime, speed: float, anchor_at: datetime | None = None
+) -> list[Step]:
     """Les envois dans l'ordre du scénario (trié par heure), avec leur attente et leur corps.
 
-    La fin de la nuit simulée (`anchor`) tombe sur `now` (à la seconde) : l'écart entre deux
-    événements est conservé, et aucun n'est daté dans le futur.
+    La fin de la nuit simulée (`anchor`) tombe sur `anchor_at` (par défaut `now`, à la seconde) :
+    l'écart entre deux événements est conservé, et aucun n'est daté dans le futur. Seule l'heure
+    de l'événement change : la signature et l'horodatage du webhook sont ceux de l'envoi.
     """
-    delta = now.replace(microsecond=0) - scenario.anchor
+    delta = (anchor_at or now).replace(microsecond=0) - scenario.anchor
     steps: list[Step] = []
     previous: datetime | None = None
     for item in scenario.events:
@@ -275,7 +301,7 @@ class Simulator:
             f"{API}/auth/register",
             json={
                 **credentials,
-                "name": "Compte de démo",
+                "name": "Démo",
                 "organization": "ClearSOC Démo",
             },
             headers={"Origin": self._settings.app_origin},
@@ -369,7 +395,16 @@ class Simulator:
             await self._sleep(_retry_after(response))
         raise SimulationError("le webhook refuse toujours les événements (429, limite de débit)")
 
-    async def run(self, name: str, *, speed: float = DEFAULT_SPEED) -> Report:
+    async def run(
+        self,
+        name: str,
+        *,
+        speed: float = DEFAULT_SPEED,
+        anchor: str = "now",
+        timezone: str = DEFAULT_TIMEZONE,
+    ) -> Report:
+        if anchor not in ANCHORS:
+            raise SimulationError(f"ancrage inconnu (possibles : {', '.join(ANCHORS)})")
         scenario = load_scenario(allowed_scenario(name), protect=False)
         await self.authenticate()
         await self._refuse_if_incidents_exist()
@@ -380,7 +415,8 @@ class Simulator:
             webhooks[key] = await self._webhook_for(f"{SOURCE_PREFIX}{source.name}", existing)
 
         now = datetime.fromtimestamp(self._clock(), UTC)
-        steps = plan(scenario, now=now, speed=speed)
+        anchor_at = last_night_anchor(now, timezone) if anchor == "last-night" else None
+        steps = plan(scenario, now=now, speed=speed, anchor_at=anchor_at)
         self._log(f"Scénario {name} : {len(steps)} événements, {len(webhooks)} sources de démo.")
         for sent, step in enumerate(steps, start=1):
             if step.delay > 0:
@@ -444,6 +480,21 @@ def _parser() -> argparse.ArgumentParser:
         help=f"divise les attentes entre événements (défaut {DEFAULT_SPEED:g})",
     )
     parser.add_argument(
+        "--anchor",
+        choices=ANCHORS,
+        default="now",
+        help=(
+            "now (défaut) : la fin du scénario tombe sur maintenant ; last-night : les "
+            "événements sont placés dans la nuit précédente (23h → 8h, fuseau du compte), "
+            "avec leurs écarts. La signature du webhook reste celle de l'envoi."
+        ),
+    )
+    parser.add_argument(
+        "--timezone",
+        default=DEFAULT_TIMEZONE,
+        help=f"fuseau du compte pour --anchor last-night (défaut {DEFAULT_TIMEZONE})",
+    )
+    parser.add_argument(
         "--reset",
         action="store_true",
         help="supprime d'abord les données de démo du compte (jamais les données réelles)",
@@ -451,7 +502,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def _main(scenario: str, speed: float, reset: bool) -> None:
+async def _main(scenario: str, speed: float, reset: bool, anchor: str, timezone: str) -> None:
     settings = DemoSettings.from_env()
     async with httpx.AsyncClient(base_url=settings.api_url) as http:
         simulator = Simulator(http, settings)
@@ -462,13 +513,13 @@ async def _main(scenario: str, speed: float, reset: bool) -> None:
                 f"Reset : {purged.incidents} incidents et {purged.sources} sources de démo"
                 " supprimés."
             )
-        await simulator.run(scenario, speed=speed)
+        await simulator.run(scenario, speed=speed, anchor=anchor, timezone=timezone)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        asyncio.run(_main(args.scenario, args.speed, args.reset))
+        asyncio.run(_main(args.scenario, args.speed, args.reset, args.anchor, args.timezone))
     except SimulationError as exc:
         print(f"Erreur : {exc}", file=sys.stderr)
         return 1

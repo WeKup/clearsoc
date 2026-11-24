@@ -256,6 +256,7 @@ class WebhookReceiver:
                 payload=payload,
                 event=parse_ocsf(payload),
                 event_type=DEMO_EVENT_TYPE,
+                received_at=datetime.fromtimestamp(now, UTC),
             )
         event = normalize_webhook(
             payload, FieldMapping.parse(stored), datetime.fromtimestamp(now, UTC)
@@ -267,6 +268,7 @@ class WebhookReceiver:
             payload=payload,
             event=event,
             event_type=WEBHOOK_EVENT_TYPE,
+            received_at=datetime.fromtimestamp(now, UTC),
         )
 
 

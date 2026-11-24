@@ -9,6 +9,8 @@ import { Timeline } from "@/components/molecules/Timeline";
 import { api } from "@/lib/api/browser";
 import { ApiRequestError } from "@/lib/api/client";
 import { toDetail } from "@/lib/adapters";
+import { loadIncident, type IncidentData } from "@/lib/api/loaders";
+import { useLive } from "@/lib/realtime/live";
 import type { ApiIncidentDetail, ApiIncidentStatusChange } from "@/lib/types";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import type { IncidentDetailData, IncidentStatus } from "@/lib/view-types";
@@ -29,17 +31,33 @@ interface IncidentDetailProps {
   initialDone: readonly string[];
 }
 
+const NO_STEPS: readonly string[] = [];
+
 /**
  * Desktop : 2 colonnes (65 % / 35 %) — résumé + chronologie à gauche, raisonnement +
  * playbook + actions à droite. Mobile : tout empilé dans le même ordre.
  * Apparition : header → résumé → (timeline en listItem) → colonne droite.
  */
-export function IncidentDetail({ data, initialDone }: IncidentDetailProps) {
+export function IncidentDetail({ data: initialData, initialDone }: IncidentDetailProps) {
   const reduced = usePrefersReducedMotion();
   const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
+
+  // Relu quand CET incident change (collègue, agent) ou sur `reset`.
+  const id = initialData.incident.id;
+  const live: IncidentData = useLive(
+    { data: initialData, done: [...(initialDone ?? NO_STEPS)] },
+    () => loadIncident(api.get, id),
+    (message) => message.type !== "source.updated" && message.id === id,
+  );
+  const { data, done } = live;
   const { incident } = data;
 
   const [status, setStatus] = useState<IncidentStatus>(data.status);
+  const [seen, setSeen] = useState(live);
+  if (live !== seen) {
+    setSeen(live);
+    setStatus(live.data.status);
+  }
   const [pending, setPending] = useState<IncidentAction | null>(null);
   const [feedback, setFeedback] = useState<ActionFeedback | null>(null);
 
@@ -93,7 +111,12 @@ export function IncidentDetail({ data, initialDone }: IncidentDetailProps) {
             <ReasoningCard reasons={data.reasoning} />
           </motion.div>
           <motion.div {...section(3)}>
-            <Playbook steps={data.playbook} incidentId={incident.id} initialDone={initialDone} />
+            <Playbook
+              key={done.join(",")}
+              steps={data.playbook}
+              incidentId={incident.id}
+              initialDone={done}
+            />
           </motion.div>
           <motion.div {...section(4)}>
             <ResponseActions incidentId={incident.id} ip={incident.ip} />

@@ -1,7 +1,7 @@
 """`ingest()` : écriture sous RLS, puis publication d'identifiants seulement."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis.asyncio as aioredis
@@ -45,6 +45,7 @@ async def test_ingest_writes_then_publishes_identifiers(
         event=EVENT,
         event_type="webhook.event",
         origin=IncidentOrigin.BACKFILL,
+        received_at=datetime(2027, 1, 15, 0, 5, tzinfo=UTC),
     )
     async with tenant_session(agent_sessions, source.organization_id) as session:
         row = await session.get(RawEvent, raw_id)
@@ -110,3 +111,26 @@ async def test_publish_failure_keeps_the_event_for_replay(
     async with tenant_session(agent_sessions, source.organization_id) as session:
         assert await session.get(RawEvent, raw_id) is not None
     assert "clearsoc_queue.replay" in caplog.text
+
+
+async def test_an_event_dated_in_the_future_is_stored_at_the_reception_time(
+    seed_sessions: Sessions, agent_sessions: Sessions, redis: aioredis.Redis
+) -> None:
+    """L'heure vient de l'expéditeur : une date lointaine ne sort pas l'événement du présent."""
+    source = await _source(seed_sessions)
+    received = datetime(2027, 1, 15, 3, 0, tzinfo=UTC)
+    future = EVENT.model_copy(update={"time": received + timedelta(days=30)})
+    raw_id = await ingest(
+        agent_sessions,
+        redis,
+        source,
+        payload={"k": "v"},
+        event=future,
+        event_type="webhook.event",
+        received_at=received,
+    )
+    async with tenant_session(agent_sessions, source.organization_id) as session:
+        row = await session.get(RawEvent, raw_id)
+    assert row is not None
+    assert row.normalized["time"] == "2027-01-15T03:00:00Z"
+    assert row.payload == {"k": "v"}  # le brut reste tel que reçu

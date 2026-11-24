@@ -92,6 +92,20 @@ async def test_night_gives_two_critical_incidents_and_five_to_watch(
     assert {i["id"]: i["title"] for i in incidents} == expected
 
 
+async def test_night_anchored_on_last_night_fills_the_morning_briefing(
+    demo_http: httpx.AsyncClient,
+    settings: DemoSettings,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+) -> None:
+    """`--anchor last-night` : événements datés dans la nuit passée, briefing 2 critiques / 5."""
+    await _simulator(demo_http, settings).run("night", speed=3600, anchor="last-night")
+    await run_agents(agent_sessions, redis)
+    night = (await demo_http.get(f"{PREFIX}/dashboard")).json()["night"]
+    assert (night["critical"], night["warning"]) == (2, 5)
+    assert len(night["incidents"]) == 7
+
+
 async def test_exposed_key_gives_a_single_critical_incident(
     demo_http: httpx.AsyncClient,
     settings: DemoSettings,

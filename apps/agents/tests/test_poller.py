@@ -298,4 +298,6 @@ async def test_poller_stops_on_request(agent_sessions: Sessions, redis: aioredis
     task = asyncio.create_task(poller.run(stop))
     await asyncio.sleep(0.2)
     stop.set()
-    await asyncio.wait_for(task, timeout=1)
+    # L'arrêt attend la fin du tour en cours (base de données) : sous charge, une seconde ne
+    # suffit pas. On borne largement ; ce qui compte, c'est que le poller s'arrête.
+    await asyncio.wait_for(task, timeout=20)

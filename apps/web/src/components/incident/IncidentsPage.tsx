@@ -5,6 +5,9 @@ import { Badge } from "@/components/atoms/Badge";
 import { FilterGroup, type FilterOption } from "@/components/molecules/FilterGroup";
 import type { Incident } from "@/components/molecules/IncidentCard";
 import { IncidentFeed } from "@/components/molecules/IncidentFeed";
+import { api } from "@/lib/api/browser";
+import { loadIncidents } from "@/lib/api/loaders";
+import { incidentEvent, useLive } from "@/lib/realtime/live";
 import type { Severity } from "@/lib/severity";
 
 type SeverityFilter = "all" | Severity;
@@ -24,7 +27,8 @@ interface IncidentsPageProps {
   truncated: boolean;
 }
 
-export function IncidentsPage({ incidents, total, truncated }: IncidentsPageProps) {
+export function IncidentsPage(initial: IncidentsPageProps) {
+  const { incidents, total, truncated } = useLive(initial, () => loadIncidents(api.get), incidentEvent);
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const shown = severity === "all" ? incidents : incidents.filter((i) => i.severity === severity);
 

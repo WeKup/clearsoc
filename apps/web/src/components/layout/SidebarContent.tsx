@@ -30,7 +30,12 @@ export function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
       <SidebarNav onNavigate={onNavigate} />
       <div className="flex items-center gap-3 px-6">
         <span aria-hidden="true" className="size-8 shrink-0 rounded-full bg-avatar" />
-        <span className="min-w-0 flex-1 truncate text-body-sm font-medium text-fg">
+        {/* Nom complet au survol (title) et en texte pour les lecteurs d'écran ; le bouton de
+            déconnexion réduit la place : le nom se tronque, jamais sans moyen de le lire. */}
+        <span
+          title={user?.name ?? undefined}
+          className="min-w-0 flex-1 truncate text-body-sm font-medium text-fg"
+        >
           {user?.name ?? ""}
         </span>
         <button
