@@ -16,7 +16,15 @@ const FILTERS: FilterOption<SeverityFilter>[] = [
   { value: "info", label: "Info" },
 ];
 
-export function IncidentsPage({ incidents }: { incidents: Incident[] }) {
+interface IncidentsPageProps {
+  incidents: Incident[];
+  /** Nombre total côté serveur (peut dépasser la liste chargée). */
+  total: number;
+  /** La liste chargée s'arrête avant la fin : l'écran le dit. */
+  truncated: boolean;
+}
+
+export function IncidentsPage({ incidents, total, truncated }: IncidentsPageProps) {
   const [severity, setSeverity] = useState<SeverityFilter>("all");
   const shown = severity === "all" ? incidents : incidents.filter((i) => i.severity === severity);
 
@@ -27,7 +35,7 @@ export function IncidentsPage({ incidents }: { incidents: Incident[] }) {
           <h1 className="text-title font-semibold text-fg sm:text-heading">Incidents</h1>
           <Badge className="bg-white/[0.06] font-mono text-fg-secondary tabular-nums">
             <span className="sr-only">Total : </span>
-            {incidents.length}
+            {total}
           </Badge>
         </div>
         <div className="overflow-x-auto">
@@ -49,6 +57,11 @@ export function IncidentsPage({ incidents }: { incidents: Incident[] }) {
           <IncidentFeed incidents={shown} hrefBase="/incidents" label="Incidents" />
         </section>
       )}
+      {truncated ? (
+        <p className="text-center text-body-sm text-fg-secondary">
+          Les {incidents.length} incidents les plus récents sont affichés sur {total}.
+        </p>
+      ) : null}
     </div>
   );
 }

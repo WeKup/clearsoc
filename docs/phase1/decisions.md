@@ -1603,3 +1603,40 @@ Après implémentation : 115 tests verts. Plus 7 tests de bout en bout contre la
   16.4.4, avis modérés, dont deux concernent un front qui relaie des réponses : GHSA-pc58-hwjq-p385,
   GHSA-f3mh-rxg3-f5g2). Correctif en 16.4.5 et plus. Prévu avec `npm audit` en partie C.
 
+
+## Étape 3.5 — Partie B : écrans branchés (2026-11-24)
+
+### Next.js 16.4.5 (montée ciblée, à la main)
+- `next` et `eslint-config-next` passés de 16.4.3 à **16.4.5** (`npm install`, aucun outil automatique). Avis lus : **GHSA-pc58-hwjq-p385** (réponse relayée, désynchronisation derrière un proxy HTTP/1.1) et **GHSA-f3mh-rxg3-f5g2** (cookie HttpOnly exposé via `x-middleware-set-cookie` sur les routes Edge), tous deux corrigés en 16.4.5 (`>= 16.0.0, <= 16.4.4`). Vérifié : `next` n'apparaît plus dans `npm audit`, puis `tsc`, lint, tests, `next build` et les 61 captures. Le build ne s'arrête plus sur l'avis.
+- **Captures `map`** (desktop et mobile) : seule différence avec la référence = la ligne d'attribution DB-IP (3.3), qui prend ~15 px et décale la carte et le panneau. Références mises à jour, rien d'autre ne change.
+
+### Couche d'adaptation
+- `lib/adapters.ts` (Api* → vues), `lib/view-types.ts` (types des composants ; **écart à D-9** : pas dans `types.ts`, fichier du contrat dont l'empreinte est testée), `lib/services.ts` (table unique : nom, monogramme, teinte, `available`, régions AWS ; GCP `available: false`), `lib/attack-types.ts`. `lib/demo/` supprimé. Les composants réexportent `Incident` et `Source`.
+- Lectures serveur dans `lib/api/server-data.ts` (cookie d'accès seul, `React.cache` pour l'incident : métadonnées et page = un seul appel, donc une seule ligne `viewed`). `/incidents/[id]` rendu à la demande, identifiant validé (`inc-NNNN`) avant tout appel.
+- Métriques : mise en forme côté front (`buildMetrics`), heure de référence = heure du serveur au rendu. Valeur absente = « — », jamais NaN.
+- Dashboard : métriques et widget viennent de `/dashboard`, le feed de `/incidents?limit=10` (« récents »). Liste des incidents : 5 pages de 100 au plus, l'écran le dit au-delà.
+- `/attacks?period=30d` (le défaut serait 24 h) ; périodes 24 h / 7 j / 30 j filtrées côté écran depuis `now` du serveur.
+
+### Composants (D-9) et ajouts
+- `IncidentHeader` : `status`, `pending`, `feedback`, `onAction` ; bouton en `loading`, autres inactifs. **409 `invalid_transition` = « Déjà fait : cet incident est … »** (relecture de l'incident, texte secondaire, jamais d'erreur). Autre échec : message court annoncé.
+- `Playbook` : `PUT` à chaque coche, appels **sérialisés**, retour à l'état confirmé si échec. `SettingsPage` : même schéma pour les préférences. `AiSummary` : « Résumé IA » si `textSource = llm`, sinon « Résumé » + « Rédigé par les règles de ClearSOC » (icône `FileText`).
+- `SidebarContent` : nom lu dans un contexte posé par le layout (`/me`) ; **ajout** d'un bouton « Se déconnecter » (`POST /auth/logout`). Nom tronqué par ce bouton (ex. « Compte de dé… »).
+- `CommandPalette` : `/search` après 200 ms, résultats périmés ignorés, affichage et actions toujours instantanés ; sans saisie, seules les actions.
+- `SourceCard` : `lastSyncAt` nul = « Pas encore synchronisée » ; `notice` affiché sous « À savoir » (jamais comme erreur) ; badge « Démo ».
+- `SettingsPage` : équipe lue (`/team`), profil en lecture seule ; « Inviter un membre » **inactif** (« Bientôt disponible », invitations hors Phase 1).
+- **Sources** : modale (`ModalShell`, `Select`, `problems.ts`) : GitHub (organisation, jeton, permissions lues dans `/connectors`), AWS (clé, secret, région de la liste fermée ; la liste est testée identique à `AWS_REGIONS` de l'API), webhook (nom + 4 champs de mapping), GCP « Bientôt » désactivé. Erreurs 422 affichées dans le Field concerné, sans valeur. Remplacement des identifiants (`PUT /sources/{id}/credentials`) proposé sur une source GitHub/AWS en erreur ou hors ligne. **Secret du webhook** : écran final (URL + secret en lecture seule, « Copier », « Ce secret ne sera plus affiché »), uniquement dans l'état local de la modale (vérifié : absent du DOM, de `localStorage`, `sessionStorage` et des cookies après fermeture et rechargement). « Nouveau secret » (`rotate-secret`, avec confirmation) sur les webhooks non démo.
+- **URL du webhook** : le front ne la connaît pas (le webhook ne passe jamais par lui) : `WEBHOOK_BASE_URL` (origine http(s), lue côté serveur, défaut `http://localhost:8000`). **À régler en 3.6.**
+- **Actions de réponse (ajout d'UI, non prévu par D-9)** : carte « Actions de réponse » dans le détail d'un incident (le Terminal reste « Bientôt »). Le front n'envoie que `{actionId, params}` ; contrôle de forme côté navigateur (la clé secrète est refusée avant l'envoi), aperçu `prepared` affiché avec « Aperçu, non exécuté ». Cible hors de l'incident : 422 `target_not_in_incident`, message dédié.
+- Attribution DB-IP : conservée en pied de carte.
+
+### Tests
+- Vitest : 136 verts (adaptateurs, métriques, services/régions, URL webhook, XSS sur tous les composants branchés, dont les nouveaux).
+- Faux positif corrigé dans `assertInert` : une valeur hostile échappée dans `value="…"` est inerte ; les attributs `on*` ne se cherchent plus dans les valeurs.
+- E2E contre la vraie API et le scénario `night` (`e2e/live/screens.spec.ts`, 8 verts) : statut + 409 « déjà fait » entre deux onglets, coche persistante après rechargement, corps de la requête d'action, cible refusée, préférence persistante, secret du webhook affiché une fois, **source de démo et événement webhook aux valeurs hostiles** (`<img onerror>`, `<script>`) sur toutes les pages et la palette : rien ne s'exécute, aucune boîte de dialogue.
+
+### Limites
+- Les anciennes captures (`e2e/visual`) ne peuvent plus passer telles quelles : les écrans exigent une session et de vraies données (numéros `inc-1000…`). La comparaison à la référence a été faite à la main sur le scénario `night`.
+- Le scénario est ancré sur « maintenant » : hors fenêtre 23 h → 8 h, le widget affiche « Nuit calme ».
+- Création GitHub/AWS par l'interface non rejouée de bout en bout (le poller aurait appelé GitHub/AWS avec de faux identifiants) ; couverte par les tests de l'API.
+- Les descriptions des réglages E-mail et Slack promettent des envois qui n'existent pas en Phase 1 (texte inchangé).
+- Le SSE (rechargement temps réel, `session.ended`) vient en partie C.

@@ -3,7 +3,7 @@
 import { motion } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc, formatTimeUtc } from "@/lib/format";
-import type { TimelineEvent } from "@/lib/demo/incidents";
+import type { TimelineEvent } from "@/lib/view-types";
 import { ServiceLogo, SERVICE_NAME } from "@/components/atoms/ServiceLogo";
 import { listItem } from "@/utils/motion";
 

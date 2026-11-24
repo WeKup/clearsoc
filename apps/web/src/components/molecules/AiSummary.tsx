@@ -1,6 +1,6 @@
-import { Sparkles, TriangleAlert } from "lucide-react";
-import type { AiSummaryData } from "@/lib/demo/incidents";
+import { FileText, Sparkles, TriangleAlert } from "lucide-react";
 import type { Severity } from "@/lib/severity";
+import type { AiSummaryData } from "@/lib/view-types";
 
 /** Teinte de la ligne d'impact : suit la sévérité de l'incident. */
 const IMPACT_TONE: Record<Severity, string> = {
@@ -10,13 +10,22 @@ const IMPACT_TONE: Record<Severity, string> = {
   safe: "bg-severity-safe/[0.06] text-severity-safe",
 };
 
+interface AiSummaryProps {
+  summary: AiSummaryData;
+  severity: Severity;
+  /** « Résumé IA » seulement quand le texte vient d'un modèle ; sinon « Résumé » (règles). */
+  textSource: "template" | "llm";
+}
+
 /**
- * Résumé généré par l'IA, structuré comme un brief : ce qui s'est passé, l'impact,
- * les données exposées. Séparé par l'espacement uniquement (pas de bordures) ;
- * le fond légèrement différencié distingue le contenu IA du reste de la page.
+ * Résumé structuré comme un brief : ce qui s'est passé, l'impact, les données exposées.
+ * Séparé par l'espacement uniquement (pas de bordures) ; le fond légèrement différencié
+ * distingue le résumé du reste de la page. Tous les textes sont rendus comme du texte.
  */
-export function AiSummary({ summary, severity }: { summary: AiSummaryData; severity: Severity }) {
+export function AiSummary({ summary, severity, textSource }: AiSummaryProps) {
   const { happened, impact, exposed } = summary;
+  const ai = textSource === "llm";
+  const Icon = ai ? Sparkles : FileText;
 
   return (
     <section
@@ -28,10 +37,12 @@ export function AiSummary({ summary, severity }: { summary: AiSummaryData; sever
           id="ai-summary-title"
           className="flex items-center gap-2 text-body-sm font-medium text-fg-secondary"
         >
-          <Sparkles aria-hidden="true" className="size-4 text-fg" />
-          Résumé IA
+          <Icon aria-hidden="true" className="size-4 text-fg" />
+          {ai ? "Résumé IA" : "Résumé"}
         </h2>
-        <p className="text-caption text-fg-secondary">Généré par ClearSOC AI</p>
+        <p className="text-caption text-fg-secondary">
+          {ai ? "Généré par ClearSOC AI" : "Rédigé par les règles de ClearSOC"}
+        </p>
       </header>
 
       <div className="flex flex-col gap-2">
@@ -59,7 +70,7 @@ export function AiSummary({ summary, severity }: { summary: AiSummaryData; sever
         </h3>
         <ul className="flex flex-col gap-1 rounded-control bg-bg-well px-3 py-2 font-mono text-body-sm">
           {exposed.lines.map((line, i) => (
-            <li key={line} className={i === 0 ? "text-fg" : "text-fg-secondary"}>
+            <li key={`${i}-${line}`} className={i === 0 ? "text-fg" : "text-fg-secondary"}>
               {line}
             </li>
           ))}

@@ -1,25 +1,12 @@
 import { cn } from "@/lib/cn";
+import { SERVICES, type Service } from "@/lib/services";
 
-export type Service = "aws" | "gcp" | "github";
+export type { Service };
 
-export const SERVICE_NAME: Record<Service, string> = {
-  aws: "Amazon Web Services",
-  gcp: "Google Cloud",
-  github: "GitHub",
-};
-
-const SERVICE_MARK: Record<Service, string> = {
-  aws: "AWS",
-  gcp: "GCP",
-  github: "GH",
-};
-
-/** Fond teinté (15 %) + texte à la couleur de la marque : orange AWS, bleu GCP, blanc GitHub. */
-const SERVICE_TINT: Record<Service, string> = {
-  aws: "bg-brand-aws/15 text-brand-aws",
-  gcp: "bg-brand-gcp/15 text-brand-gcp",
-  github: "bg-brand-github/10 text-brand-github",
-};
+/** Noms lisibles des services (lus dans la table unique `lib/services.ts`). */
+export const SERVICE_NAME: Record<Service, string> = Object.fromEntries(
+  Object.entries(SERVICES).map(([service, config]) => [service, config.name]),
+) as Record<Service, string>;
 
 interface ServiceLogoProps {
   service: Service;
@@ -38,12 +25,12 @@ export function ServiceLogo({ service, size = "md", className }: ServiceLogoProp
       aria-label={SERVICE_NAME[service]}
       className={cn(
         "inline-flex shrink-0 items-center justify-center rounded-control font-mono font-medium",
-        SERVICE_TINT[service],
+        SERVICES[service].tint,
         size === "md" ? "size-10 text-caption" : "size-5 rounded-badge text-[9px]",
         className,
       )}
     >
-      {SERVICE_MARK[service]}
+      {SERVICES[service].mark}
     </span>
   );
 }

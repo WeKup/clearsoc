@@ -4,7 +4,7 @@ import { ArrowRight } from "lucide-react";
 import { SeverityBadge } from "@/components/molecules/SeverityBadge";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc } from "@/lib/format";
-import type { Attack } from "@/lib/demo/attacks";
+import type { Attack } from "@/lib/attack-types";
 
 interface AttackPanelProps {
   attacks: Attack[];

@@ -1,26 +1,16 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { motion } from "framer-motion";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc } from "@/lib/format";
 import { cardHover, cardRestStyle, listItem } from "@/utils/motion";
 import { Badge } from "@/components/atoms/Badge";
-import { ServiceLogo, type Service } from "@/components/atoms/ServiceLogo";
+import { ServiceLogo } from "@/components/atoms/ServiceLogo";
 import { StatusDot, type DotStatus } from "@/components/atoms/StatusDot";
+import type { Source } from "@/lib/view-types";
 
-export interface Source {
-  id: string;
-  service: Service;
-  /** Nom affiché : "Production", "Org acme-corp"… */
-  name: string;
-  /** Identifiant technique du compte/projet/org (donnée brute → mono). */
-  account: string;
-  status: DotStatus;
-  /** ISO 8601 */
-  lastSyncAt: string;
-  /** Message d'erreur actionnable, affiché si status === "error". */
-  error?: string;
-}
+export type { Source };
 
 interface SourceCardProps {
   source: Source;
@@ -28,6 +18,8 @@ interface SourceCardProps {
   index?: number;
   /** Si fourni, la card entière est un lien (et réagit au survol). */
   href?: string;
+  /** Actions propres à la source (remplacer les identifiants, nouveau secret…). */
+  actions?: ReactNode;
 }
 
 /** Le statut se sent : voile vert 2 % (en ligne) ou rouge 2 % (erreur) sur le fond de la card. */
@@ -36,8 +28,8 @@ const STATUS_TINT: Partial<Record<DotStatus, string>> = {
   error: "bg-tint-error",
 };
 
-export function SourceCard({ source, index = 0, href }: SourceCardProps) {
-  const { id, service, name, account, status, lastSyncAt, error } = source;
+export function SourceCard({ source, index = 0, href, actions }: SourceCardProps) {
+  const { id, service, name, account, status, lastSyncAt, error, notice, demo } = source;
   const titleId = `source-${id}-title`;
 
   return (
@@ -70,12 +62,16 @@ export function SourceCard({ source, index = 0, href }: SourceCardProps) {
           </h3>
           <p className="truncate font-mono text-caption text-fg-secondary">{account}</p>
         </div>
-        {/* En erreur, le badge porte la sévérité : il remplace le point + libellé. */}
-        {status === "error" ? (
-          <Badge variant="critical">Erreur</Badge>
-        ) : (
-          <StatusDot status={status} showLabel />
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {/* Source de démonstration : ses données sont fictives. */}
+          {demo ? <Badge variant="neutral" className="bg-white/[0.06] text-fg-secondary">Démo</Badge> : null}
+          {/* En erreur, le badge porte la sévérité : il remplace le point + libellé. */}
+          {status === "error" ? (
+            <Badge variant="critical">Erreur</Badge>
+          ) : (
+            <StatusDot status={status} showLabel />
+          )}
+        </div>
       </div>
 
       {status === "error" && error ? (
@@ -87,12 +83,26 @@ export function SourceCard({ source, index = 0, href }: SourceCardProps) {
         </div>
       ) : null}
 
+      {/* Source en ligne dont une fonctionnalité manque : à lire, pas une erreur. */}
+      {status !== "error" && notice ? (
+        <div className="flex flex-col gap-1">
+          <p className="text-caption font-medium text-fg-secondary">À savoir</p>
+          <p className="text-body-sm text-fg-secondary">{notice}</p>
+        </div>
+      ) : null}
+
       <p className="flex items-baseline justify-between gap-2 text-body-sm text-fg-secondary">
         <span>Dernière synchro</span>
-        <time dateTime={lastSyncAt} className="font-mono text-fg">
-          {formatTimestampUtc(lastSyncAt)}
-        </time>
+        {lastSyncAt ? (
+          <time dateTime={lastSyncAt} className="font-mono text-fg">
+            {formatTimestampUtc(lastSyncAt)}
+          </time>
+        ) : (
+          <span className="text-fg-secondary">Pas encore synchronisée</span>
+        )}
       </p>
+
+      {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
     </motion.article>
   );
 }

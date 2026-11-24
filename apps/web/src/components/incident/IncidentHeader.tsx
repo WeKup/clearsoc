@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck } from "lucide-react";
 import { Badge } from "@/components/atoms/Badge";
@@ -9,10 +9,27 @@ import { ServiceLogo, SERVICE_NAME } from "@/components/atoms/ServiceLogo";
 import type { Incident } from "@/components/molecules/IncidentCard";
 import { SeverityBadge } from "@/components/molecules/SeverityBadge";
 import { formatTimestampUtc } from "@/lib/format";
+import type { IncidentStatus } from "@/lib/view-types";
 
-type Status = "open" | "acknowledged" | "escalated" | "resolved";
+export type IncidentAction = "acknowledge" | "resolve" | "escalate";
 
-const STATUS_LABEL: Record<Status, string> = {
+/** Retour affiché sous les boutons : « déjà fait » n'est pas une erreur. */
+export interface ActionFeedback {
+  kind: "already" | "error";
+  text: string;
+}
+
+interface IncidentHeaderProps {
+  incident: Incident;
+  /** Statut courant, tenu par le parent (serveur → écran). */
+  status: IncidentStatus;
+  /** Action en cours d'envoi : son bouton charge, les autres sont inactifs. */
+  pending: IncidentAction | null;
+  feedback: ActionFeedback | null;
+  onAction: (action: IncidentAction) => void;
+}
+
+const STATUS_LABEL: Record<IncidentStatus, string> = {
   open: "Ouvert",
   acknowledged: "Pris en charge",
   escalated: "Escaladé",
@@ -20,9 +37,7 @@ const STATUS_LABEL: Record<Status, string> = {
 };
 
 /** Titre, sévérité, source, date, et les trois actions de traitement. */
-export function IncidentHeader({ incident }: { incident: Incident }) {
-  // État local (démo) : les actions seront branchées sur l'API plus tard.
-  const [status, setStatus] = useState<Status>("open");
+export function IncidentHeader({ incident, status, pending, feedback, onAction }: IncidentHeaderProps) {
   const { title, severity, detectedAt, source, ip, cve } = incident;
   const resolved = status === "resolved";
 
@@ -77,29 +92,37 @@ export function IncidentHeader({ incident }: { incident: Incident }) {
           <Button
             variant="primary"
             icon={<Check />}
-            disabled={status !== "open"}
-            onClick={() => setStatus("acknowledged")}
+            loading={pending === "acknowledge"}
+            disabled={status !== "open" || (pending !== null && pending !== "acknowledge")}
+            onClick={() => onAction("acknowledge")}
           >
             Acknowledge
           </Button>
           <Button
             variant="secondary"
             icon={<CircleCheck />}
-            disabled={resolved}
-            onClick={() => setStatus("resolved")}
+            loading={pending === "resolve"}
+            disabled={resolved || (pending !== null && pending !== "resolve")}
+            onClick={() => onAction("resolve")}
           >
             Resolve
           </Button>
           <Button
             variant="danger"
             icon={<ArrowUpRight className="opacity-70" />}
-            disabled={status === "escalated" || resolved}
-            onClick={() => setStatus("escalated")}
+            loading={pending === "escalate"}
+            disabled={status === "escalated" || resolved || (pending !== null && pending !== "escalate")}
+            onClick={() => onAction("escalate")}
           >
             Escalate
           </Button>
         </div>
       </div>
+
+      {/* « Déjà fait » (409) et erreurs : annoncés, en texte secondaire, jamais en rouge. */}
+      <p role="status" className="text-body-sm text-fg-secondary empty:hidden">
+        {feedback ? feedback.text : null}
+      </p>
     </header>
   );
 }

@@ -3,7 +3,9 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Activity, Cloud, CornerDownLeft, Plus, Search, Terminal, type LucideIcon } from "lucide-react";
+import { api } from "@/lib/api/browser";
 import { cn } from "@/lib/cn";
+import type { ApiSearchResults } from "@/lib/types";
 
 interface PaletteItem {
   id: string;
@@ -15,18 +17,43 @@ interface PaletteItem {
   icon: LucideIcon;
 }
 
-/* Données de démo : à remplacer par l'API quand elle existera. */
-const ITEMS: PaletteItem[] = [
-  { id: "inc-4821", group: "Incidents", label: "Clé d'accès AWS exposée dans un commit public", detail: "AKIA…EXAMPLE", href: "/incidents", icon: Activity },
-  { id: "inc-4819", group: "Incidents", label: "Connexions SSH répétées depuis une IP inconnue", detail: "185.220.101.47", href: "/incidents", icon: Activity },
-  { id: "inc-4815", group: "Incidents", label: "Dépendance vulnérable : lodash < 4.17.21", detail: "CVE-2021-23337", href: "/incidents", icon: Activity },
-  { id: "src-aws", group: "Sources", label: "AWS Production", detail: "123456789012", href: "/sources", icon: Cloud },
-  { id: "src-gcp", group: "Sources", label: "GCP Analytics", detail: "clearsoc-analytics-prod", href: "/sources", icon: Cloud },
-  { id: "src-gh", group: "Sources", label: "GitHub Org acme-corp", detail: "acme-corp", href: "/sources", icon: Cloud },
+/** Les « actions » restent statiques (D-9) ; les incidents et les sources viennent de `/search`. */
+const ACTIONS: PaletteItem[] = [
   { id: "act-source", group: "Actions", label: "Connecter une source", href: "/sources", icon: Plus },
   { id: "act-incidents", group: "Actions", label: "Voir tous les incidents", href: "/incidents", icon: Activity },
   { id: "act-terminal", group: "Actions", label: "Ouvrir le terminal", href: "/terminal", icon: Terminal },
 ];
+
+const INCIDENT_ID = /^inc-[1-9][0-9]{3,8}$/;
+/** Attente après la dernière frappe avant d'interroger l'API. */
+const DEBOUNCE_MS = 200;
+const MAX_QUERY = 100;
+
+/** `encodeURIComponent` laisse passer `! ' ( ) *` : on les encode aussi (chemin d'API strict). */
+const encodeQuery = (q: string) =>
+  encodeURIComponent(q).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+function toItems(results: ApiSearchResults): PaletteItem[] {
+  const incidents = results.incidents
+    .filter((i) => INCIDENT_ID.test(i.id))
+    .map<PaletteItem>((i) => ({
+      id: i.id,
+      group: "Incidents",
+      label: i.title,
+      detail: i.cve ?? i.ip,
+      href: `/incidents/${i.id}`,
+      icon: Activity,
+    }));
+  const sources = results.sources.map<PaletteItem>((source) => ({
+    id: `src-${source.id}`,
+    group: "Sources",
+    label: source.name,
+    detail: source.account,
+    href: "/sources",
+    icon: Cloud,
+  }));
+  return [...incidents, ...sources];
+}
 
 const GROUPS = ["Incidents", "Sources", "Actions"] as const;
 
@@ -51,14 +78,42 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const previousFocus = useRef<HTMLElement | null>(null);
   const uid = useId();
 
+  // Résultats de l'API, pour la dernière requête arrivée : jamais ceux d'une frappe périmée.
+  const [remote, setRemote] = useState<{ query: string; items: PaletteItem[] } | null>(null);
+  const latest = useRef(0);
+  const searched = query.trim().slice(0, MAX_QUERY);
+
+  // Debounce : l'appel part 200 ms après la dernière frappe. L'ouverture et le filtre des
+  // actions, eux, restent instantanés (aucun attente avant d'afficher quoi que ce soit).
+  useEffect(() => {
+    if (!open || !searched) return;
+    const ticket = ++latest.current;
+    const timer = setTimeout(() => {
+      api
+        .get<ApiSearchResults>(`/search?q=${encodeQuery(searched)}`)
+        .then((found) => {
+          if (ticket !== latest.current) return;
+          setRemote({ query: searched, items: toItems(found) });
+          setActive(0);
+        })
+        .catch(() => {
+          // Recherche indisponible : les actions restent utilisables, rien d'autre à dire.
+          if (ticket === latest.current) setRemote({ query: searched, items: [] });
+        });
+    }, DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [open, searched]);
+
+  const waiting = Boolean(searched) && remote?.query !== searched;
+
   const results = useMemo(() => {
     const q = normalize(query.trim());
-    const matches = q
-      ? ITEMS.filter((i) => normalize(`${i.label} ${i.detail ?? ""}`).includes(q))
-      : ITEMS;
+    const actions = q ? ACTIONS.filter((i) => normalize(i.label).includes(q)) : ACTIONS;
+    const found = remote && remote.query === searched ? remote.items : [];
+    const matches = [...found, ...actions];
     // Ordre d'affichage = ordre des groupes, pour que les flèches suivent ce que l'on voit.
     return GROUPS.flatMap((g) => matches.filter((i) => i.group === g));
-  }, [query]);
+  }, [query, remote, searched]);
 
   // À chaque ouverture, la recherche repart de zéro (ajustement pendant le rendu, pas d'effet).
   const [wasOpen, setWasOpen] = useState(open);
@@ -158,7 +213,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         <div ref={listRef} id={listId} role="listbox" aria-label="Résultats" className="max-h-[360px] overflow-y-auto p-2">
           {results.length === 0 ? (
             <p role="status" className="px-3 py-8 text-center text-body-sm text-fg-secondary">
-              Aucun résultat pour « {query} »
+              {waiting ? "Recherche…" : `Aucun résultat pour « ${query} »`}
             </p>
           ) : (
             GROUPS.map((group) => {

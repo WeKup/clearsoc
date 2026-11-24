@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
 import { SourcesPage } from "@/components/sources/SourcesPage";
-import { sources } from "@/lib/demo/sources";
+import { getSources } from "@/lib/api/server-data";
 
 export const metadata: Metadata = { title: "Sources · ClearSOC" };
 
-export default function Page() {
-  return <SourcesPage initialSources={sources} />;
+export default async function Page() {
+  const { sources, connectors, webhookBaseUrl } = await getSources();
+  return (
+    <SourcesPage initialSources={sources} connectors={connectors} webhookBaseUrl={webhookBaseUrl} />
+  );
 }

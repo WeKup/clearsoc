@@ -4,13 +4,7 @@ import { useMemo, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { SEVERITY_RANK } from "@/lib/severity";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
-import {
-  attacks as allAttacks,
-  DEMO_NOW,
-  PERIOD_HOURS,
-  type AttackType,
-  type Period,
-} from "@/lib/demo/attacks";
+import { PERIOD_HOURS, type Attack, type AttackType, type Period } from "@/lib/attack-types";
 import { AttackCanvas } from "./AttackCanvas";
 import { AttackPanel } from "./AttackPanel";
 import { FilterGroup, type FilterOption } from "@/components/molecules/FilterGroup";
@@ -37,8 +31,15 @@ const SEVERITIES: FilterOption<SeverityFilter>[] = [
   { value: "critical", label: "Critique" },
   { value: "warning", label: "Attention" },
 ];
+interface AttackMapProps {
+  /** Attaques de l'API (500 au plus, les plus récentes d'abord). */
+  attacks: Attack[];
+  /** Heure du serveur : les périodes (24 h, 7 j, 30 j) se comptent depuis elle. */
+  now: string;
+}
+
 /** Pleine hauteur sous le header, sans scroll de page : filtres, carte, panneau latéral. */
-export function AttackMap() {
+export function AttackMap({ attacks: allAttacks, now }: AttackMapProps) {
   const [period, setPeriod] = useState<Period>("7d");
   const [type, setType] = useState<TypeFilter>("all");
   const [severity, setSeverity] = useState<SeverityFilter>("all");
@@ -50,7 +51,7 @@ export function AttackMap() {
   const paused = pausedByUser ?? reducedMotion;
 
   const attacks = useMemo(() => {
-    const since = new Date(DEMO_NOW).getTime() - PERIOD_HOURS[period] * 3_600_000;
+    const since = new Date(now).getTime() - PERIOD_HOURS[period] * 3_600_000;
     return allAttacks
       .filter(
         (a) =>
@@ -62,7 +63,7 @@ export function AttackMap() {
         (a, b) =>
           SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || b.at.localeCompare(a.at),
       );
-  }, [period, type, severity]);
+  }, [allAttacks, now, period, type, severity]);
 
   // Si le filtre retire l'attaque survolée, la mise en avant tombe d'elle-même.
   const activeHighlight = attacks.some((a) => a.id === highlightedId) ? highlightedId : null;

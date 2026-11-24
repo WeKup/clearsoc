@@ -1,21 +1,59 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Check } from "lucide-react";
+import { api } from "@/lib/api/browser";
 import { cn } from "@/lib/cn";
-import type { PlaybookStep } from "@/lib/demo/incidents";
+import type { ApiPlaybookProgress } from "@/lib/types";
+import type { PlaybookStep } from "@/lib/view-types";
 
-/** Étapes recommandées, cochables. L'état est local (démo) : pas de persistance. */
-export function Playbook({ steps }: { steps: PlaybookStep[] }) {
-  const [done, setDone] = useState<ReadonlySet<string>>(new Set());
+interface PlaybookProps {
+  steps: PlaybookStep[];
+  incidentId: string;
+  /** Étapes déjà cochées (partagées par l'équipe, D-17). */
+  initialDone: readonly string[];
+}
 
-  const toggle = (id: string) =>
-    setDone((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+/**
+ * Étapes recommandées, cochables. Chaque coche est enregistrée (`PUT playbook-progress`,
+ * qui remplace l'ensemble des étapes cochées) : mise à jour immédiate à l'écran, retour à
+ * l'état confirmé par le serveur si l'appel échoue. Les appels partent l'un après l'autre,
+ * jamais en parallèle, pour que la dernière coche l'emporte.
+ */
+export function Playbook({ steps, incidentId, initialDone }: PlaybookProps) {
+  const [done, setDone] = useState<ReadonlySet<string>>(() => new Set(initialDone));
+  const [failed, setFailed] = useState(false);
+  const wanted = useRef<ReadonlySet<string>>(done);
+  const confirmed = useRef<ReadonlySet<string>>(done);
+  const queue = useRef<Promise<void>>(Promise.resolve());
+
+  const save = () => {
+    queue.current = queue.current.then(async () => {
+      const target = wanted.current;
+      if (sameSet(target, confirmed.current)) return;
+      try {
+        const saved = await api.put<ApiPlaybookProgress>(
+          `/incidents/${incidentId}/playbook-progress`,
+          { done: [...target] },
+        );
+        confirmed.current = new Set(saved.done);
+      } catch {
+        wanted.current = confirmed.current;
+        setDone(confirmed.current);
+        setFailed(true);
+      }
     });
+  };
+
+  const toggle = (id: string) => {
+    const next = new Set(wanted.current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    wanted.current = next;
+    setDone(next);
+    setFailed(false);
+    save();
+  };
 
   return (
     <section
@@ -68,6 +106,16 @@ export function Playbook({ steps }: { steps: PlaybookStep[] }) {
           );
         })}
       </ol>
+
+      <p role="alert" className="mt-3 text-body-sm text-fg-secondary empty:hidden">
+        {failed ? "La progression n'a pas pu être enregistrée. La dernière coche a été annulée." : null}
+      </p>
     </section>
   );
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
 }

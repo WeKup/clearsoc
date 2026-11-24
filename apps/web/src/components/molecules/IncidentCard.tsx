@@ -5,20 +5,12 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatTimestampUtc } from "@/lib/format";
 import { SEVERITY_HEX, type Severity } from "@/lib/severity";
+import type { Incident } from "@/lib/view-types";
 import { cardHover, cardRestStyle, listItem } from "@/utils/motion";
-import { ServiceLogo, type Service, SERVICE_NAME } from "@/components/atoms/ServiceLogo";
+import { ServiceLogo, SERVICE_NAME } from "@/components/atoms/ServiceLogo";
 import { SeverityBadge } from "./SeverityBadge";
 
-export interface Incident {
-  id: string;
-  severity: Severity;
-  title: string;
-  /** ISO 8601 */
-  detectedAt: string;
-  source: { service: Service; name: string };
-  cve?: string;
-  ip?: string;
-}
+export type { Incident };
 
 interface IncidentCardProps {
   incident: Incident;

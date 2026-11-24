@@ -9,7 +9,7 @@ import {
   drawFrame,
   drawLandDots,
 } from "@/lib/attack-map";
-import type { Attack } from "@/lib/demo/attacks";
+import type { Attack } from "@/lib/attack-types";
 
 interface AttackCanvasProps {
   attacks: Attack[];

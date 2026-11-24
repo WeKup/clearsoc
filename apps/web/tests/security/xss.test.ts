@@ -10,6 +10,8 @@ import { Playbook } from "@/components/molecules/Playbook";
 import { ReasoningCard } from "@/components/molecules/ReasoningCard";
 import { SourceCard } from "@/components/molecules/SourceCard";
 import { Timeline } from "@/components/molecules/Timeline";
+import { ResponseActions } from "@/components/incident/ResponseActions";
+import { SecretReveal } from "@/components/sources/SecretReveal";
 import { assertInert, HOSTILE, hostile } from "./hostile";
 
 /**
@@ -50,13 +52,22 @@ describe("aucun texte de l'API n'est interprété", () => {
   });
 
   it("en-tête d'incident", () => {
-    check(render(IncidentHeader, { incident } as never));
+    check(
+      render(IncidentHeader, {
+        incident,
+        status: "open",
+        pending: null,
+        feedback: { kind: "error", text: HOSTILE.script },
+        onAction: () => undefined,
+      }),
+    );
   });
 
   it("résumé", () => {
     check(
       render(AiSummary, {
         severity: "critical",
+        textSource: "template",
         summary: {
           happened: HOSTILE.script,
           impact: HOSTILE.img,
@@ -89,11 +100,13 @@ describe("aucun texte de l'API n'est interprété", () => {
   it("playbook", () => {
     check(
       render(Playbook, {
+        incidentId: "inc-1000",
+        initialDone: ["s1"],
         steps: [
           { id: "s1", title: HOSTILE.script, description: HOSTILE.img },
           { id: "s2", title: HOSTILE.markdown, description: HOSTILE.anchor },
         ],
-      } as never),
+      }),
     );
   });
 
@@ -108,8 +121,10 @@ describe("aucun texte de l'API n'est interprété", () => {
           status: "error",
           lastSyncAt: "2026-11-01T03:42:17Z",
           error: HOSTILE.anchor,
+          notice: HOSTILE.svg,
+          demo: true,
         },
-      } as never),
+      }),
     );
   });
 
@@ -134,6 +149,16 @@ describe("aucun texte de l'API n'est interprété", () => {
         onHighlight: () => undefined,
       } as never),
     );
+  });
+});
+
+describe("écrans branchés : valeurs hostiles venues de l'API", () => {
+  it("actions de réponse (IP préremplie depuis l'incident)", () => {
+    assertInert(render(ResponseActions, { incidentId: "inc-1000", ip: HOSTILE.img }), expect);
+  });
+
+  it("URL et secret du webhook : rendus comme du texte", () => {
+    check(render(SecretReveal, { url: HOSTILE.script, secret: HOSTILE.img, onDone: () => undefined }));
   });
 });
 

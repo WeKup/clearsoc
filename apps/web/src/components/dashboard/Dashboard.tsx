@@ -6,7 +6,9 @@ import { IncidentFeed } from "@/components/molecules/IncidentFeed";
 import { MapPreview } from "@/components/molecules/MapPreview";
 import { MetricCard } from "@/components/molecules/MetricCard";
 import { NightSummary } from "@/components/molecules/NightSummary";
-import { incidents, NIGHT } from "@/lib/demo/dashboard";
+import { buildMetrics } from "@/lib/adapters";
+import type { ApiMetrics, ApiNight } from "@/lib/types";
+import type { Incident } from "@/lib/view-types";
 import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import { fadeSlideUpDelayed, fadeSlideUpDelayedReduced } from "@/utils/motion";
 
@@ -20,7 +22,18 @@ const METRICS_START = 1;
 const MAP_ORDER = 4;
 const FEED_START = 6;
 
-export function Dashboard() {
+/** Une icône par carte, dans l'ordre de `buildMetrics`. */
+const METRIC_ICONS = [<Activity key="a" />, <Clock key="c" />, <Cloud key="s" />, <OctagonAlert key="o" />];
+
+interface DashboardProps {
+  night: ApiNight;
+  metrics: ApiMetrics;
+  incidents: Incident[];
+  /** Heure du serveur : référence de « il y a … » (identique serveur et navigateur). */
+  now: string;
+}
+
+export function Dashboard({ night, metrics, incidents, now }: DashboardProps) {
   const reduced = usePrefersReducedMotion();
   const section = reduced ? fadeSlideUpDelayedReduced : fadeSlideUpDelayed;
 
@@ -28,46 +41,30 @@ export function Dashboard() {
     <div className="mx-auto flex max-w-6xl flex-col gap-6 px-4 pb-12 pt-2 sm:px-6">
       <h1 className="sr-only">Dashboard</h1>
       <motion.div {...section(0)}>
-        <NightSummary {...NIGHT} href="/incidents" />
+        <NightSummary
+          period={night.period}
+          critical={night.critical}
+          warning={night.warning}
+          safeSources={night.safeSources}
+          href="/incidents"
+        />
       </motion.div>
 
       {/* Bento : 2 colonnes sur mobile, 4 sur desktop. Les cards couvrent 3 rangées partagées
           (sous-grille) : le gap vertical passe par mb-4 sur chaque card, annulé en bas par -mb-4. */}
       <section aria-label="Indicateurs clés" className="-mb-4 grid grid-cols-2 gap-x-4 lg:grid-cols-4">
-        <MetricCard
-          className="mb-4"
-          index={METRICS_START}
-          label="Incidents actifs"
-          value={7}
-          icon={<Activity />}
-          trend={{ direction: "up", label: "3 de plus qu'hier", tone: "critical" }}
-        />
-        <MetricCard
-          className="mb-4"
-          index={METRICS_START + 1}
-          label="Temps de réponse moyen"
-          value={14}
-          unit="min"
-          icon={<Clock />}
-          trend={{ direction: "down", label: "22 % vs semaine", tone: "safe" }}
-        />
-        <MetricCard
-          className="mb-4"
-          index={METRICS_START + 2}
-          label="Sources connectées"
-          value={2}
-          unit="/ 3"
-          icon={<Cloud />}
-        />
-        <MetricCard
-          className="mb-4"
-          index={METRICS_START + 3}
-          label="Dernier incident critique"
-          value={4}
-          unit="h"
-          icon={<OctagonAlert />}
-          trend={{ direction: "flat", label: "il y a 4h 18min" }}
-        />
+        {buildMetrics(metrics, now).map((metric, i) => (
+          <MetricCard
+            key={metric.label}
+            className="mb-4"
+            index={METRICS_START + i}
+            label={metric.label}
+            value={metric.value}
+            unit={metric.unit}
+            icon={METRIC_ICONS[i]}
+            trend={metric.trend}
+          />
+        ))}
       </section>
 
       <motion.div {...section(MAP_ORDER)}>
@@ -76,12 +73,18 @@ export function Dashboard() {
 
       <section>
         <h2 className="sr-only">Incidents récents</h2>
-        <IncidentFeed
-          incidents={incidents}
-          hrefBase="/incidents"
-          label="Incidents récents"
-          startIndex={FEED_START}
-        />
+        {incidents.length === 0 ? (
+          <p className="py-8 text-center text-body-sm text-fg-secondary">
+            Aucun incident pour l&apos;instant.
+          </p>
+        ) : (
+          <IncidentFeed
+            incidents={incidents}
+            hrefBase="/incidents"
+            label="Incidents récents"
+            startIndex={FEED_START}
+          />
+        )}
       </section>
     </div>
   );

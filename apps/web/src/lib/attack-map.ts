@@ -2,7 +2,7 @@ import { geoNaturalEarth1, geoPath, type GeoProjection } from "d3-geo";
 import { feature } from "topojson-client";
 import type { Topology } from "topojson-specification";
 import landTopology from "world-atlas/land-110m.json";
-import type { Attack } from "@/lib/demo/attacks";
+import type { Attack } from "@/lib/attack-types";
 import { SEVERITY_HEX } from "@/lib/severity";
 
 /**
