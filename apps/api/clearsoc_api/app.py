@@ -13,6 +13,7 @@ blanche, corps Pydantic stricts). L'organisation d'une requête vient toujours d
 d'accès vérifié (`deps.current_principal`), jamais d'un paramètre.
 """
 
+import logging
 import os
 import time
 from collections.abc import AsyncIterator, Callable
@@ -40,6 +41,7 @@ from .security.tokens import derive_key
 from .services.cursor import CursorCodec
 
 API_PREFIX = "/api/v1"
+log = logging.getLogger("clearsoc.api")
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,9 @@ class ApiDeps:
     webhook: WebhookSettings = field(default_factory=WebhookSettings)
     limits: ApiLimits = field(default_factory=ApiLimits)
     stream: StreamSettings = field(default_factory=StreamSettings)
+    # Mode démo (`DEMO_MODE`) : `POST /sources` accepte `demo: true` (3.4). Jamais en
+    # production.
+    demo_mode: bool = False
     # Secondes depuis l'epoch (UTC). Fixée par les tests pour la fenêtre de ±5 minutes.
     clock: Callable[[], float] = time.time
 
@@ -65,6 +70,11 @@ def create_app(deps: ApiDeps, *, lifespan: Callable[[FastAPI], object] | None = 
         lifespan=lifespan,  # type: ignore[arg-type]
     )
     app.state.deps = deps
+    if deps.demo_mode:
+        log.warning(
+            "DEMO_MODE actif : tout utilisateur connecté peut créer des sources de démonstration"
+            " (is_demo). Réservé aux environnements de démo : ne jamais l'activer en production."
+        )
     app.state.auth = AuthServices.build(deps)
     app.state.webhook_receiver = WebhookReceiver(deps)
     app.state.cursors = CursorCodec(derive_key(deps.auth.jwt_secret, "pagination-cursor"))
@@ -111,6 +121,16 @@ def _required(name: str) -> str:
     return value
 
 
+def _flag(name: str) -> bool:
+    """Un réglage booléen : absent ou vide = faux ; seuls `1` et `true` activent."""
+    value = os.environ.get(name, "").strip().lower()
+    if value in ("", "0", "false"):
+        return False
+    if value in ("1", "true"):
+        return True
+    raise RuntimeError(f"{name} doit valoir 1, true, 0 ou false")
+
+
 def create_app_from_env() -> FastAPI:
     database_url = _required("DATABASE_API_URL")
     engine = create_engine(database_url)
@@ -120,6 +140,7 @@ def create_app_from_env() -> FastAPI:
         redis=redis,
         cipher=CredentialCipher.from_setting(_required("ENCRYPTION_KEY")),
         auth=AuthSettings.from_env(),
+        demo_mode=_flag("DEMO_MODE"),
     )
 
     @asynccontextmanager

@@ -39,6 +39,8 @@ METADATA_KEYS: dict[str, int] = {
     "email": 0,
     "slack": 0,
     "criticalOnly": 0,
+    # Source de démonstration créée par le simulateur (3.4) : booléen.
+    "demo": 0,
 }
 SECRET_PREFIXES = ("whsec_",)
 

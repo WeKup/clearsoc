@@ -282,8 +282,12 @@ async def insert_webhook_source(
     name: str,
     field_mapping: Mapping[str, object] | None = None,
     created_by: uuid.UUID | None = None,
+    is_demo: bool = False,
 ) -> CreatedWebhookSource:
-    """Écrit la source dans la transaction de l'appelant (qui y écrit aussi son journal)."""
+    """Écrit la source dans la transaction de l'appelant (qui y écrit aussi son journal).
+
+    `is_demo` n'est fixé qu'ici : aucune route ni aucun rôle ne le change ensuite (0013).
+    """
     mapping = FieldMapping.parse(field_mapping)
     secret = generate_webhook_secret()
     source_id = uuid.uuid4()
@@ -300,6 +304,7 @@ async def insert_webhook_source(
             # Rien à synchroniser : la source est prête à recevoir dès sa création.
             status=SourceStatus.ONLINE.value,
             field_mapping=mapping.to_json(),
+            is_demo=is_demo,
         )
     )
     return CreatedWebhookSource(source_id=source_id, secret=secret)

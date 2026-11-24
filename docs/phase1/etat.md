@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-24, étape 3.3 terminée (géolocalisation, non commitée). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-24, étape 3.4 terminée (simulateur). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -14,7 +14,9 @@ Faite aussi : **3.2** connecteur AWS (GuardDuty, CloudTrail en écriture), créa
 
 Faite aussi : **3.3** géolocalisation locale (DB-IP Lite, mmdb en mémoire projetée, `clearsoc_agents/geoip.py`, `scripts/refresh_geoip.py`). Suite : 1 964 tests verts, 4 xfail, 4 désélectionnés (`live_*`). **Rien n'est commité pour la 3.3.**
 
-Reste : 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+Faite aussi : **3.4** simulateur (`python -m scripts.simulate <scénario> [--speed N] [--reset]`), client de l'API publique et du webhook signé, source de démo créée par `POST /sources` (`demo: true`, mode `DEMO_MODE`), migration 0013 (`is_demo` écrit à la création seulement et immuable, `purge_demo_data`, remise à 1000 du compteur). Suite : 2 102 tests verts, 4 xfail, 4 désélectionnés (`live_*`). Commité en un seul commit (3.4).
+
+Reste : 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
 
 ## Décisions qui comptent pour la suite
 
@@ -82,13 +84,20 @@ Reste : 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arr
   - IP non publiques (privées, bouclage, lien local, CGNAT, multicast, RFC 5737) : aucun pays, base non interrogée ;
   - licence CC BY 4.0 : « IP Geolocation by DB-IP » en pied de la carte, `docs/NOTICE.md`, README. **Reprendre l'attribution quand le front lira l'API (3.5).**
 - **3.6 Docker, condition venue de 3.3** : la base DB-IP Lite est téléchargée **pendant la construction de l'image** par `uv run python -m scripts.refresh_geoip` (mêmes vérifications), **jamais au démarrage** : ClearSOC démarre sans réseau. Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et la désigner par `GEOIP_DATABASE`.
+- **3.6 Docker, exploitation** : ne pas activer `pgaudit.log_parameter` ni une journalisation des paramètres : le webhook envoie des valeurs de clés en paramètre lié (les réglages `log_parameter_max_length` du rôle de l'API sont à 0).
 - **3.5 front, à regarder** : les **8 vulnérabilités moyennes** de `npm audit` (`apps/web`, paquet `next` signalé) : dépendance de développement ou d'exécution, correctif disponible ou non.
-- **3.4 simulateur** :
-  - **les scénarios fournissent leur géoloc** (`src_endpoint.geo`) et leurs sources doivent être `is_demo` : c'est le seul cas où le pays déclaré est utilisé ;
-  - les scénarios sont `scripts/scenarios/*.json` (OCSF, IP RFC 5737, géoloc fournie), à rejouer tels quels par `ingest()` en décalant les heures sur `anchor` ;
-  - `night` = 2 critiques / 5 warnings / 2 sources sans incident, `quiet` = 0 incident (vérifié par le vrai pipeline dans `test_scenarios_pipeline.py`).
+- **3.4 simulateur, fait** (détails : decisions.md, « Étape 3.4 ») :
+  - **client** : API publique + webhook signé, jamais la base (sauf `--reset`, rôle de maintenance) ; ne contourne aucune protection (429 = il attend, 401 = il s'arrête) ;
+  - **source de démo** : `POST /sources` `{service: webhook, demo: true}`, refusé (422 `demo_disabled`) sans `DEMO_MODE=1` côté API ; `is_demo` fixé à l'INSERT (0013), immuable pour tous les rôles ; webhook d'une source de démo = corps OCSF validé par `parse_ocsf`, jamais pour une source réelle ;
+  - **les scénarios fournissent leur géoloc** (`src_endpoint.geo`) : seul cas où le pays déclaré est utilisé ;
+  - mot de passe de démo : `CLEARSOC_DEMO_PASSWORD` (aucun défaut) ; secret du webhook : renouvelé par `rotate-secret` à chaque lancement, jamais stocké  ;
+  - rejouer sans `--reset` est refusé si des incidents existent ; `--reset` = `purge_demo_data` (journal de démo, incidents, sources, dans l'organisation du compte) + compteur remis à 1000 s'il n'y a plus aucun incident ;
+  - `night` = 2 critiques / 5 warnings, `exposed-key` = 1 critique, `quiet` = 0 incident (vérifié de bout en bout : `apps/api/tests/test_simulator_e2e.py`) ;
+  - **empreinte de credential d'un webhook : calculée côté serveur** (`credential_guard.protect_payload` + fonction SQL `webhook_protect_credential`, sel de l'organisation, `clearsoc_api` ne le lit jamais), toute empreinte reçue est supprimée, aucune valeur complète stockée (`raw_events` comprise) ; le simulateur envoie les valeurs complètes et ne calcule rien ;
+  - `ApiSource.demo?: true` exposé (le front l'affichera en 3.5) ;
+  - **3.6 Docker** : **la configuration hors démo ne doit JAMAIS activer `DEMO_MODE`** (l'API écrit un WARNING au démarrage quand il l'est) ; `DEMO_MODE=1` pour l'API de la démo seulement, `DATABASE_MAINTENANCE_URL` dans le conteneur des agents (`--reset`), `CLEARSOC_DEMO_PASSWORD` dans l'environnement de l'exécution du simulateur ; **3.5 front** : `ApiSource` n'a pas de champ `demo` (contrat inchangé).
 - **LLM (ex-3.8, hors Phase 1)** : `TextGenerator` (repli, disjoncteur, politique `allowed`) et `masking.py` sont prêts et testés ; `gemini.py` lève `NotImplementedError` et `LLM_PROVIDER=gemini` est refusé au démarrage. Les textes restent ceux des templates.
-- **3.4 simulateur, condition venue de 3.1** : charger les scénarios avec `load_scenario(name, salt=<entity_salt de l'organisation de démo>)` : l'ID complet du JSON passe par `protect_credential`, comme une réponse de source.
+- **3.4 simulateur, condition venue de 3.1, remplacée** : le simulateur charge avec `protect=False` et envoie la valeur complète ; c'est le serveur qui la masque et calcule l'empreinte (voir 3.4). `load_scenario(name)` (aperçu, golden) garde `protect=True` avec `OFFLINE_SALT`.
 - **3.5 front, conditions venues de 3.1** :
   - afficher `notice` sur une source `online` (sans état d'erreur), en texte secondaire ;
   - formulaire GitHub : organisation + jeton à granularité fine en lecture seule, avec la liste des permissions de `GET /connectors` ; le jeton n'est jamais réaffiché ;
@@ -98,7 +107,7 @@ Reste : 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arr
 
 ## Pièges connus
 
-- **Variantes de texte liées au numéro d'incident** : deux lancements du simulateur ne donnent les mêmes textes que si les numéros sont les mêmes (3.4, avec `--reset`).
+- **Variantes de texte liées au numéro d'incident** : deux lancements du simulateur ne donnent les mêmes textes que si les numéros sont les mêmes : `--reset` remet le compteur à 1000 (seulement si l'organisation n'a plus aucun incident).
 - **Brute force** : une alerte porte un minimum (« au moins N échecs en 5 min »), pas un total. Le texte n'est régénéré qu'au rattachement d'une nouvelle alerte.
 - **KEV** : instantané local (`llm/data/cisa_kev.json`, 2026.11.06). Le rafraîchir (`python -m scripts.refresh_kev`) peut changer les golden : c'est voulu, relire le diff.
 - **Golden** : après une modification voulue d'un template, `--snapshot-update` puis relire le diff et l'aperçu.
@@ -108,7 +117,9 @@ Reste : 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arr
 - **Échappements** : un `\u202e` écrit dans un fichier peut devenir le caractère lui-même selon l'outil d'écriture ; relancer `test_architecture.py` (caractères cachés) après avoir écrit des tests Unicode.
 - **Exceptions** : `UnexpectedErrors` (middleware) les transforme en 500 sans détail ; ne jamais journaliser le message d'une exception, seulement son type.
 - **Deux refresh simultanés** (deux onglets) = réutilisation détectée, session révoquée : le front (3.5) doit sérialiser le refresh.
-- **Simulateur (3.4)** : il tourne dans le conteneur agents, dont le rôle ne peut créer ni organisation ni source de démo. Chemin à trancher en 3.4.
+- **Simulateur (3.4), tranché** : il tourne dans le conteneur agents (D-19) mais n'utilise PAS le rôle des agents : c'est un client HTTP de l'API. Seul `--reset` ouvre une connexion, avec `DATABASE_MAINTENANCE_URL`.
+- **`seed_sessions` et la RLS** : le superuser de test ignore la RLS, un `select(Modèle)` sans filtre d'organisation voit TOUTES les organisations du conteneur partagé : toujours filtrer `organization_id` dans un test qui compte.
+- **Reset de la démo** : `incident_activity` n'est PAS en cascade depuis `incidents` : supprimer le journal de démo d'abord (c'est ce que fait `purge_demo_data`).
 - **Tests** : préparer les données avec `seed_sessions`, jamais avec le rôle vérifié (aucun rôle n'a tous les droits).
 - **Actions de réponse (Phase 3)** : à l'exécution réelle, refuser les plages RFC 5737 hors démo ; le test `xfail(strict=True)` `test_documentation_ranges_are_refused_outside_the_demo` le rappelle.
 - **Tester un flux SSE** : `httpx.ASGITransport` attend la fin du corps ; utiliser `apps/api/tests/sse_support.py` (client ASGI direct).

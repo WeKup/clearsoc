@@ -87,6 +87,7 @@ def make_app(
         auth: AuthSettings | None = None,
         limits: ApiLimits | None = None,
         stream: object | None = None,
+        demo_mode: bool = False,
         **overrides: object,
     ) -> FastAPI:
         settings = dataclasses.replace(webhook_settings, **overrides)  # type: ignore[arg-type]
@@ -101,6 +102,7 @@ def make_app(
             # Débit par utilisateur large par défaut : seuls les tests de débit le resserrent.
             limits=limits or ApiLimits(user_reads=WIDE, user_writes=WIDE),
             clock=clock,
+            demo_mode=demo_mode,
             **extra,  # type: ignore[arg-type]
         )
         return create_app(deps)

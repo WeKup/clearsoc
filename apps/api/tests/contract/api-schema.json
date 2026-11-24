@@ -961,6 +961,11 @@
         "account": {
           "type": "string"
         },
+        "demo": {
+          "const": true,
+          "description": "Source de démonstration (simulateur) : ses données sont fictives. Présent, et vrai, seulement pour elles ; fixé à la création, jamais modifiable.",
+          "type": "boolean"
+        },
         "error": {
           "type": "string"
         },

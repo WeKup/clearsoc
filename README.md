@@ -36,6 +36,42 @@ produit fonctionne et les attaques n'ont simplement pas de position. Licence **C
 l'attribution « IP Geolocation by DB-IP » (lien <https://db-ip.com>) figure sur la carte des
 attaques et dans `docs/NOTICE.md`.
 
+## Lancer la démo
+
+Le simulateur rejoue un scénario (`night`, `quiet`, `ssh-bruteforce`, `exposed-key`,
+`mass-download`, `cve-critical`) dans le **vrai** pipeline. C'est un client comme un autre : il
+passe par l'API publique (compte de démo, source de démo) et par le webhook signé, jamais par la
+base. Aucun appel vers GitHub ou AWS. Les adresses IP viennent des plages de documentation
+(RFC 5737).
+
+```bash
+# 1. Le serveur doit être en mode démo (API) : DEMO_MODE=1. Jamais en production.
+# 2. Choisir le mot de passe du compte de démo (il n'est écrit nulle part) :
+export CLEARSOC_DEMO_PASSWORD='...'                 # PowerShell : $env:CLEARSOC_DEMO_PASSWORD = '...'
+# 3. Rejouer une nuit, 3 600 fois plus vite que le temps réel (défaut) :
+uv run python -m scripts.simulate night
+uv run python -m scripts.simulate exposed-key --speed 60
+uv run python -m scripts.simulate night --reset      # efface la démo, puis rejoue
+```
+
+Se connecter ensuite à l'application avec `demo@clearsoc.example` (ou `CLEARSOC_DEMO_EMAIL`) et le
+mot de passe choisi. Résultats attendus : `night` donne 2 incidents critiques et 5 à surveiller,
+`exposed-key` un seul incident critique, `quiet` aucun (« Nuit calme »).
+
+- **Rejouer** : sans `--reset`, le simulateur refuse de rejouer si des incidents existent déjà
+  (il les doublerait). `--reset` supprime uniquement les sources et incidents **de démo** du
+  compte, jamais une donnée réelle ; il demande `DATABASE_MAINTENANCE_URL` (rôle de maintenance)
+  et remet les numéros d'incident à 1000, pour retrouver les mêmes textes. Dans le conteneur des
+  agents : `docker compose exec agents python -m scripts.simulate night --reset`.
+- **Rythme** : l'écart entre événements est conservé, les heures sont recalées pour que la fin de
+  la nuit tombe sur « maintenant » (fenêtre de ±5 minutes du webhook). `--speed N` divise les
+  attentes entre deux envois. Sur une limite de débit (429), le simulateur attend et renvoie : les
+  limites ne sont jamais relevées pour lui.
+- **Compte dédié** : utilisez-le pour la démo uniquement. Les sources de démo sont marquées à la
+  création (`is_demo`), un drapeau que rien ne peut modifier ensuite.
+- Variables : `CLEARSOC_DEMO_PASSWORD` (obligatoire), `CLEARSOC_DEMO_EMAIL`, `CLEARSOC_API_URL`
+  (défaut `http://127.0.0.1:8000`), `APP_ORIGIN`.
+
 ## Front (`apps/web`)
 
 ```bash

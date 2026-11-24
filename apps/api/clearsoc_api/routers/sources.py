@@ -66,6 +66,7 @@ SOURCE_COLUMNS = (
     Source.last_sync_at,
     Source.error,
     Source.sync_state,
+    Source.is_demo,
 )
 
 MappingPath = Annotated[str, StringConstraints(max_length=256)]
@@ -81,6 +82,9 @@ class WebhookSourceBody(StrictModel):
         ]
         | None
     ) = None
+    # Source de démonstration (simulateur, 3.4) : fixée ici, jamais modifiable ensuite.
+    # Refusée hors mode démo du serveur (`DEMO_MODE`).
+    demo: bool = False
 
 
 class GithubSourceBody(StrictModel):
@@ -159,6 +163,9 @@ def present_source(row: Any) -> dict[str, Any]:
     }
     if row.error:
         item["error"] = row.error
+    # Source de démonstration (simulateur) : présent seulement quand c'est vrai.
+    if row.is_demo:
+        item["demo"] = True
     # Source en ligne dont une fonctionnalité manque (offre GitHub, permission) : D-12.
     notice = feature_notice(row.sync_state or {})
     if notice:
@@ -213,6 +220,8 @@ async def create_source(
         return await _create_github_source(body, deps, principal)
     if isinstance(body, AwsSourceBody):
         return await _create_aws_source(body, deps, principal)
+    if body.demo and not deps.demo_mode:
+        raise ApiError(422, "demo_disabled")
     async with mutation(deps, principal.organization_id) as session:
         try:
             created = await insert_webhook_source(
@@ -222,11 +231,17 @@ async def create_source(
                 name=body.name,
                 field_mapping={str(k): v for k, v in (body.fieldMapping or {}).items()},
                 created_by=principal.user_id,
+                is_demo=body.demo,
             )
         except InvalidFieldMapping:
             raise invalid_request("body.fieldMapping") from None
         await _journal(
-            session, principal, OrganizationAction.SOURCE_CREATED, created.source_id, "webhook"
+            session,
+            principal,
+            OrganizationAction.SOURCE_CREATED,
+            created.source_id,
+            "webhook",
+            demo=body.demo,
         )
         source = present_source(
             await _source(session, principal.organization_id, created.source_id)
@@ -464,10 +479,13 @@ async def _journal(
     service: str | None,
     *,
     from_status: str | None = None,
+    demo: bool = False,
 ) -> None:
     metadata: dict[str, Any] = {}
     if service:
         metadata["service"] = service
+    if demo:
+        metadata["demo"] = True
     if from_status:
         metadata["from"] = from_status
     await journal.record(

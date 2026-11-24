@@ -18,8 +18,11 @@ Credentials : le fichier porte l'identifiant COMPLET (clé d'exemple de la docum
 comme la réponse d'une vraie source. Au chargement, il passe par le même chemin qu'un
 connecteur (`clearsoc_shared.fingerprint.protect_credential`) : masque 4 + 4 dans
 `credential_uid`, empreinte salée dans `credential_fingerprint`, et la valeur complète
-disparaît. Le simulateur (3.4) charge avec le sel de l'organisation de démo ; l'aperçu et les
-tests en mémoire avec `OFFLINE_SALT`.
+disparaît. L'aperçu et les tests en mémoire chargent ainsi, avec `OFFLINE_SALT`.
+
+Le simulateur (3.4) charge avec `protect=False` : il envoie la valeur COMPLÈTE, comme un vrai
+expéditeur, et ne calcule rien. Le serveur masque et calcule l'empreinte à l'ingestion, avec le
+sel de l'organisation (`webhook_protect_credential`).
 """
 
 import copy
@@ -90,9 +93,13 @@ def _expand(item: dict[str, Any]) -> list[dict[str, Any]]:
     return copies
 
 
-def _protect_credentials(event: dict[str, Any], salt: str) -> dict[str, Any]:
-    """Comme un connecteur : la valeur complète devient un masque et une empreinte salée."""
-    for part in ("finding", "actor"):
+def _protect_credentials(event: dict[str, Any], salt: str, *, protect: bool) -> dict[str, Any]:
+    """Comme un connecteur : la valeur complète devient un masque et une empreinte salée.
+
+    Sans `protect`, la valeur complète est gardée telle quelle (simulateur : le serveur la
+    protège). La CVE est dans tous les cas recopiée dans son champ dédié.
+    """
+    for part in ("finding", "actor") if protect else ():
         holder = event.get(part)
         if isinstance(holder, dict) and isinstance(holder.get("credential_uid"), str):
             identity = protect_credential(holder["credential_uid"], salt)
@@ -106,7 +113,7 @@ def _protect_credentials(event: dict[str, Any], salt: str) -> dict[str, Any]:
     return event
 
 
-def load_scenario(name: str, *, salt: str = OFFLINE_SALT) -> Scenario:
+def load_scenario(name: str, *, salt: str = OFFLINE_SALT, protect: bool = True) -> Scenario:
     if name not in SCENARIOS:
         raise ValueError(f"scénario inconnu : {name} (possibles : {', '.join(SCENARIOS)})")
     data = json.loads((SCENARIO_DIR / f"{name}.json").read_text(encoding="utf-8"))
@@ -122,7 +129,10 @@ def load_scenario(name: str, *, salt: str = OFFLINE_SALT) -> Scenario:
     }
     events = sorted(
         (
-            ScenarioEvent(sources[item["source"]], parse_ocsf(_protect_credentials(raw, salt)))
+            ScenarioEvent(
+                sources[item["source"]],
+                parse_ocsf(_protect_credentials(raw, salt, protect=protect)),
+            )
             for item in data["events"]
             for raw in _expand(item)
         ),

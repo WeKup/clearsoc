@@ -217,6 +217,11 @@ export interface ApiSource {
    * absente) : message actionnable, à afficher sans état d'erreur.
    */
   notice?: string;
+  /**
+   * Source de démonstration (simulateur) : ses données sont fictives. Présent, et vrai,
+   * seulement pour elles ; fixé à la création, jamais modifiable.
+   */
+  demo?: true;
 }
 
 /** Secret de signature d'un webhook : renvoyé une seule fois (création, rotation). */

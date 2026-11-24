@@ -305,3 +305,28 @@ async def test_stream_messages_match_the_front_types(
     # Et la fin de session, envoyée juste avant la fermeture.
     assert_matches("ApiStreamControl", {"type": "session.ended"})
     assert list(_validator("ApiStreamEvent").iter_errors({"type": "incident.created"}))
+
+
+async def test_a_demo_source_matches_the_contract(
+    make_client: ClientFactory, make_app: Any
+) -> None:
+    """`demo: true` n'apparaît que sur une source de démo, et le contrat l'accepte partout."""
+    from auth_support import signed_up
+
+    client = await make_client(app=make_app(demo_mode=True))
+    await signed_up(client, "contract-demo")
+    for name, demo in (("Démo · AWS", True), ("Réelle", False)):
+        response = await client.post(
+            f"{PREFIX}/sources",
+            json={"service": "webhook", "name": name, "demo": demo},
+            headers=csrf(client),
+        )
+        assert response.status_code == 201, response.text
+        created = response.json()
+        assert_matches("ApiCreatedSource", {"source": created["source"]})
+        assert ("demo" in created["source"]) is demo
+    listing = (await client.get(f"{PREFIX}/sources")).json()
+    assert_matches("ApiSourceList", listing)
+    assert sorted(("demo" in s) for s in listing["items"]) == [False, True]
+    # Le contrat refuse tout autre usage du champ.
+    assert list(_validator("ApiSource").iter_errors({**listing["items"][0], "demo": False}))

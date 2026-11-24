@@ -46,7 +46,8 @@ EXPECTED_TABLE_PRIVILEGES: dict[str, dict[str, set[str]]] = {
         "sources": {
             "SELECT(account, created_at, created_by, enabled, error, field_mapping, id, is_demo,"
             " last_sync_at, name, organization_id, region, service, status, sync_state)",
-            "INSERT(account, created_by, credentials_encrypted, field_mapping, id, name,"
+            # `is_demo` (0013) : fixé à la création, jamais modifiable ensuite.
+            "INSERT(account, created_by, credentials_encrypted, field_mapping, id, is_demo, name,"
             " organization_id, region, service, status)",
             # `account` (0012) : l'identifiant de clé AWS masqué change avec la clé.
             "UPDATE(account, credentials_encrypted, error, status)",
@@ -110,6 +111,7 @@ EXPECTED_DEFINER_FUNCTIONS: dict[str, set[str]] = {
         "auth_refresh_lookup",
         "incident_has_credential",
         "webhook_find_source",
+        "webhook_protect_credential",
     },
     AGENTS: {"poller_list_sources"},
     LEGACY: set(),

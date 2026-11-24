@@ -1339,3 +1339,144 @@ Tests écrits avant le code : `test_geoip.py`, `test_refresh_geoip.py`, `test_co
 
 - La base de géolocalisation est **intégrée à l'image Docker** : elle est téléchargée **PENDANT LA CONSTRUCTION** de l'image par `scripts/refresh_geoip.py` (mêmes vérifications : taille, type City, adresse témoin), **jamais au démarrage**. ClearSOC doit pouvoir démarrer sans réseau.
 - Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et pointer `GEOIP_DATABASE` dessus (redémarrer les agents).
+
+
+## Étape 3.4 — Simulateur de scénarios (2026-11-24)
+
+### Décisions
+
+- **Le simulateur est un client** (`scripts/simulate.py`, `python -m scripts.simulate <scénario>
+  [--speed N] [--reset]`). Il passe par l'API publique (inscription ou connexion du compte de
+  démo, création de source, `rotate-secret`) et par le webhook signé (HMAC, ±5 min, anti-rejeu,
+  débit). Il n'importe ni SQLAlchemy, ni `clearsoc_agents`, ni `ingest()`, ne lit aucune URL de
+  base sauf `DATABASE_MAINTENANCE_URL` pour `--reset` (test de structure sur les imports et les
+  variables). **Il ne contourne rien** : sur 429 il attend `Retry-After` et renvoie les mêmes
+  octets (10 renvois au plus, 2 min au plus chacun) ; sur 401 ou toute autre erreur il s'arrête ;
+  aucune limite n'a été relevée pour lui. **Écart à D-19 / plan 3.4** : `seed_demo.py` et `--seed`
+  n'existent plus (scénarios déterministes, pas d'aléa) ; le fichier est `simulate.py`.
+- **Source de démo créée par l'API** : `POST /sources` accepte `demo: true` (webhook seulement,
+  booléen strict) **uniquement si le serveur est en mode démo** (`DEMO_MODE=1`, vide par défaut,
+  absent de la production) ; sinon 422 `demo_disabled`. Migration 0013 : `clearsoc_api` peut
+  écrire `is_demo` **à l'INSERT** seulement. `is_demo` n'est écrit nulle part ailleurs.
+- **`is_demo` ne change jamais** : aucun rôle n'a UPDATE sur la colonne (0008), et un trigger
+  (`sources_is_demo_immutable`) refuse le changement à **tous, superuser compris**. Testés : le rôle
+  de l'API, les agents, le superuser ; aucune route (`PUT/POST/PATCH` sur les sources avec
+  `demo`, `is_demo`, `isDemo`) ne le modifie. Une source réelle ne devient donc jamais une source de
+  démo (elle échapperait au poller et gagnerait la position déclarée), ni l'inverse.
+- **Webhook d'une source de démo** : le corps EST l'événement OCSF du scénario (déjà normalisé),
+  validé par `parse_ocsf` (mêmes bornes que tout événement) ; invalide = 400 `invalid_payload`.
+  **Une source réelle n'a jamais ce chemin** : son corps reste un JSON quelconque lu par son
+  mapping (testé : un corps qui ressemble à de l'OCSF, envoyé à une source réelle, donne un
+  événement générique sans classe, finding ni position). Le pays d'une source de démo reste celui
+  du scénario (3.3), une source réelle n'en a jamais que par la base locale.
+- **Liste blanche des scénarios** : `allowed_scenario(name)` ne laisse passer qu'un nom de
+  `SCENARIOS` (comparaison exacte). Chemin, extension, séparateur, octet nul, retour à la ligne,
+  autre casse : refusés (14 cas), avant toute construction de chemin ; `argparse` refuse aussi
+  (code 2) et `load_scenario` garde son propre contrôle.
+- **Identifiants de démo** : le mot de passe du compte vient de `CLEARSOC_DEMO_PASSWORD`
+  (obligatoire, aucun défaut, jamais dans le dépôt ni un log ; absent du `repr`). Le secret du
+  webhook de démo n'est stocké nulle part : à chaque lancement, une source existante est
+  renouvelée par `rotate-secret` (journalisé), une absente est créée. Ni mot de passe, ni cookie,
+  ni secret dans les sorties, les erreurs et les logs (test). Le simulateur ne calcule plus aucune
+  empreinte (voir « Correction » ci-dessous) : un premier jet dérivait un sel du mot de passe de
+  démo, **supprimé**.
+- **Temps** : l'écart entre événements est conservé (fractions de seconde comprises : les rafales
+  de brute force sont à 2,5 s), les heures sont recalées pour que `anchor` tombe sur « maintenant »
+  (aucun événement dans le futur, testé sur les 6 scénarios), l'ordre d'envoi est celui du
+  scénario trié par heure (numéros d'incident dans l'ordre de détection). `--speed N` divise les
+  ATTENTES (défaut 3 600), pas les horodatages.
+- **Idempotence** : rejouer sans `--reset` est **refusé** si le compte a déjà un incident (il
+  doublerait). `--reset` = `clearsoc_db.maintenance.purge_demo_data(sessions, organisation)`, avec
+  le rôle de maintenance existant : supprime, dans l'organisation du compte seulement, le journal
+  de démo (`incident_activity.is_demo`, chaîne séparée de la chaîne réelle, D-23), les incidents de
+  démo, puis les sources de démo (alertes, événements bruts et attaques partent en cascade). Il
+  est refusé hors rôle de maintenance. Le journal d'organisation (`organization_activity`),
+  append-only, garde la trace des créations.
+- **Numéros d'incident** : `reset_demo_incident_counter(org)` (SECURITY DEFINER, propriétaire
+  `clearsoc_demo_reset` qui ne se connecte jamais, EXECUTE réservé à la maintenance) remet le
+  compteur à 1000 **seulement si l'organisation n'a plus aucun incident** : un numéro réel n'est
+  jamais réutilisé. Résultat : après `--reset`, mêmes numéros, donc mêmes variantes de texte
+  (testé : les incidents de `night` sont identiques avant et après).
+
+### Vérifié de bout en bout (Docker, vrai pipeline)
+
+`apps/api/tests/test_simulator_e2e.py` : API complète, client réel du simulateur, Triage puis
+Analyst sur vrais Redis et Postgres sous RLS. `night` : 2 critiques et 5 à surveiller ;
+`exposed-key` : 1 seul incident critique (chronologie de 2 événements) ; `quiet` : aucun incident.
+Pour les 6 scénarios, ids et titres sont ceux de l'aperçu relu (`preview_texts`). `--reset` ne
+touche pas une vraie source de la même organisation ni son événement brut.
+
+### Écarts et limites
+
+- **Compte dédié** : l'organisation de démo ne doit pas avoir de vrais incidents. La garde de
+  rejeu refuse dès qu'un incident existe, et le compteur n'est remis à 1000 qu'en l'absence de tout
+  incident : une organisation qui mélange vrai et démo peut effacer sa démo, pas la rejouer.
+- `DEMO_MODE` ouvre `demo: true` à **tout** utilisateur connecté du serveur : à réserver aux
+  environnements de démonstration, jamais à un déploiement qui reçoit de vraies données.
+- Le front ne distingue pas encore une source de démo (`ApiSource` n'a pas de champ `demo`,
+  contrat inchangé) : le simulateur les retrouve par leur nom (« Démo · … ») dans son propre compte.
+- `--reset` suppose l'accès à `DATABASE_MAINTENANCE_URL` (conteneur des agents, D-19). Le
+  simulateur lui-même n'a besoin que de l'URL de l'API.
+- Les renvois sur 429 d'un scénario volumineux (`ssh-bruteforce`, 300 événements par minute et par
+  IP au plus) rallongent le rejeu : voulu.
+- `scripts/webhook_demo.py` (2.5) reste un outil d'essai du webhook, distinct du simulateur.
+
+### Preuve « tests d'abord »
+
+Écrits avant le code : `tests/test_simulate.py` (sans Docker, faux serveur `MockTransport`),
+`apps/api/tests/test_demo_sources.py`, `apps/api/tests/test_simulator_e2e.py`,
+`packages/db/tests/test_demo_reset.py`. Lancés avant le code : `ImportError` à la collecte pour
+`test_simulate.py`, `test_demo_reset.py` et `test_simulator_e2e.py` (`scripts.simulate` et
+`purge_demo_data` absents), et `TypeError` sur `ApiDeps(demo_mode=…)` pour les 23 tests de
+`test_demo_sources.py`. Un défaut est apparu au premier passage du bout en bout, absent des tests
+unitaires : le reset échouait sur la clé étrangère `incident_activity → incidents` (journal non
+supprimé d'abord) ; cas ajouté à `test_demo_reset.py` (échec reproduit), puis corrigé.
+
+### Correction avant le commit : l'empreinte est calculée côté serveur, jamais par le client
+
+**Règle, pour TOUTES les sources webhook (démo et réelles).**
+
+- Une empreinte (`credential_fingerprint`) présente dans un événement reçu est **supprimée**,
+  jamais crue. Testé : une empreinte forgée (égale à celle que la première clé recevra du serveur)
+  sur une seconde clé, de même masque et de valeur différente, ne relie rien : `exposed-key` donne
+  2 incidents au lieu de 1 ; avec la même clé des deux côtés, toujours 1 seul incident critique.
+- L'empreinte est calculée **à l'ingestion, avant tout stockage**, par la base :
+  `webhook_protect_credential(valeur)` (migration 0013, SECURITY DEFINER, propriétaire
+  `clearsoc_actions`, EXECUTE réservé à `clearsoc_api`). Même HMAC-SHA256 que
+  `clearsoc_shared.fingerprint` avec le sel de l'organisation COURANTE (`app.org_id`) ; égalité
+  vérifiée contre l'implémentation Python. **`clearsoc_api` ne lit toujours pas le sel**
+  (testé). Sans organisation, la fonction renvoie NULL.
+- La valeur voyage en **paramètre lié**, jamais dans le texte SQL, et n'est pas journalisée :
+  `hide_parameters` côté application, et `ALTER ROLE clearsoc_api SET log_parameter_max_length = 0`
+  et `log_parameter_max_length_on_error = 0` (0013, testé) côté serveur. Reste à la charge de
+  l'exploitant (3.6) : ne pas activer un audit de session qui enregistre les paramètres (`pgaudit`
+  avec `pgaudit.log_parameter`).
+- **Aucune valeur complète n'est stockée** (`clearsoc_connectors/credential_guard.py`, appelé par le
+  webhook avant `ingest()`) : `finding.credential_uid` et `actor.credential_uid` deviennent masque
+  4 + 4 et empreinte ; toute autre occurrence EXACTE de cette valeur dans le payload est remplacée
+  par le masque ; tout secret reconnu par un motif connu (`clearsoc_shared.redact`) est masqué où
+  qu'il soit. Test qui inspecte `raw_events`, `alerts`, `incidents`, `incident_*`, `attacks`, le
+  journal et les deux flux Redis après un webhook contenant une clé complète (format AWS, et une
+  valeur sans format reconnaissable), pour une source de démo et pour une source réelle.
+  Une valeur déjà masquée ou de moins de 8 caractères n'a pas d'empreinte (aucune corrélation).
+- Deux clés de même masque (`AKIA••••MPLE`) gardent des empreintes différentes (testé en base, au
+  webhook et de bout en bout).
+- **Le simulateur** envoie la fausse valeur complète du scénario (`load_scenario(…,
+  protect=False)`), comme un vrai expéditeur, et ne calcule plus rien : test de structure (aucune
+  mention de sel ni d'empreinte dans son code) et test de contenu (la clé complète est envoyée, sans
+  empreinte). L'aperçu et les tests golden gardent `protect=True` avec `OFFLINE_SALT`.
+- **Limite** : la fonction est un oracle d'empreinte pour un utilisateur qui peut appeler le
+  webhook (il peut tester une valeur contre les empreintes). Elles sont illisibles pour l'API
+  (`incident_entities.value` est lisible, mais seule une valeur à très faible entropie se devine) ;
+  même propriété que `incident_has_credential` (0010).
+- **Écart** : les connecteurs GitHub et AWS (agents) calculent toujours l'empreinte en Python avec
+  le sel, avant le masquage : c'est le chemin pull, où la valeur ne quitte jamais le processus des
+  agents. Seul le webhook (push) passe par la base.
+
+### Autres corrections
+
+- `ApiSource.demo?: true` (types.ts, schéma régénéré, hash enregistré, test de contrat) : présent et
+  vrai seulement pour une source de démo, absent sinon. Le front l'affichera en 3.5.
+- `DEMO_MODE=1` : l'API écrit un WARNING clair au démarrage (`create_app`, logger `clearsoc.api`),
+  testé avec et sans.
+

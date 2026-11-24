@@ -47,6 +47,7 @@ from sqlalchemy import select
 
 from clearsoc_api.security.clientip import client_ip
 from clearsoc_api.security.ratelimit import RateLimitRule, SlidingWindowLimiter
+from clearsoc_connectors.credential_guard import protect_payload
 from clearsoc_connectors.ingest import SourceRef, ingest
 from clearsoc_connectors.webhook import (
     SECRET_PREFIX,
@@ -59,7 +60,7 @@ from clearsoc_db.models import Source
 from clearsoc_db.repositories.sources import find_webhook_source
 from clearsoc_db.tenancy import tenant_session
 from clearsoc_shared.crypto import CredentialsError
-from clearsoc_shared.ocsf import OcsfValidationError, check_raw_payload
+from clearsoc_shared.ocsf import OcsfValidationError, check_raw_payload, parse_ocsf
 
 if TYPE_CHECKING:
     from clearsoc_api.app import ApiDeps
@@ -70,6 +71,8 @@ router = APIRouter()
 SIGNATURE_HEADER = "x-clearsoc-signature"
 TIMESTAMP_HEADER = "x-clearsoc-timestamp"
 SIGNATURE_VERSION = "v1"
+# Événement d'une source de démo : déjà normalisé en OCSF par le simulateur (3.4).
+DEMO_EVENT_TYPE = "demo.event"
 
 # ASCII uniquement : `str.isdigit()` accepterait « ١٨٠٠ » ou « ² ». fullmatch : pas de « \n » final.
 _SIGNATURE = re.compile(r"v1=([0-9a-f]{64})", re.ASCII)
@@ -165,6 +168,11 @@ class WebhookReceiver:
         # 7. Pipeline.
         try:
             raw_event_id = await self._ingest(source, payload, now)
+        except OcsfValidationError:
+            # Source de démo seulement : l'événement OCSF du scénario est invalide. Le
+            # message de l'erreur ne recopie pas la valeur, et n'est pas renvoyé.
+            log.info("Webhook refusé : événement de démo invalide", extra=context)
+            return _json(400, {"error": "invalid_payload"})
         except Exception as exc:  # noqa: BLE001 - le texte d'une erreur SQL peut citer le corps
             log.error("Webhook : ingestion impossible (%s)", type(exc).__name__, extra=context)
             return _json(503, {"error": "unavailable"})
@@ -225,11 +233,30 @@ class WebhookReceiver:
 
     async def _ingest(self, source: SourceRef, payload: dict[str, Any], now: float) -> uuid.UUID:
         async with tenant_session(self.deps.sessions, source.organization_id) as session:
-            stored = (
+            stored, is_demo = (
                 await session.execute(
-                    select(Source.field_mapping).where(Source.id == source.source_id)
+                    select(Source.field_mapping, Source.is_demo).where(
+                        Source.id == source.source_id
+                    )
                 )
-            ).scalar_one()
+            ).one()
+            # AVANT tout stockage : empreintes reçues supprimées, valeurs complètes remplacées
+            # par leur masque et leur empreinte (calculée par la base, avec le sel de
+            # l'organisation que l'API ne lit jamais).
+            payload = await protect_payload(session, payload)
+        if is_demo:
+            # Source de démo (fixée à sa création, 0013) : le corps EST l'événement OCSF d'un
+            # scénario, validé par les mêmes bornes que tout événement. Une source réelle n'a
+            # jamais ce chemin : son corps reste un JSON quelconque, lu par son mapping, et rien
+            # de ce qu'il porte n'est repris tel quel.
+            return await ingest(
+                self.deps.sessions,
+                self.deps.redis,
+                source,
+                payload=payload,
+                event=parse_ocsf(payload),
+                event_type=DEMO_EVENT_TYPE,
+            )
         event = normalize_webhook(
             payload, FieldMapping.parse(stored), datetime.fromtimestamp(now, UTC)
         )
