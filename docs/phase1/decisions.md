@@ -1480,3 +1480,126 @@ supprimé d'abord) ; cas ajouté à `test_demo_reset.py` (échec reproduit), pui
 - `DEMO_MODE=1` : l'API écrit un WARNING clair au démarrage (`create_app`, logger `clearsoc.api`),
   testé avec et sans.
 
+
+## Étape 3.5 — Partie A : client API, authentification, sécurité du front (2026-11-24)
+
+### Tests écrits avant le code
+
+Fichiers : `apps/web/tests/security/{refresh-lock,client,navigation,proxy,xss}.test.ts` et
+`apps/web/tests/architecture.test.ts` (Vitest, ajouté en dépendance de développement ; `npm test`).
+Lancés avant toute implémentation : **5 fichiers en échec sur 6** (modules `lib/api/*`, `proxy`,
+`auth-messages` absents ; 5 tests d'architecture rouges : pas de `lib/api/csrf.ts`, règles ESLint
+absentes). Le fichier XSS passait déjà : React échappe le texte et aucun composant n'utilisait de HTML
+brut. Il reste comme garde-fou, avec un témoin qui prouve que le contrôle détecte un rendu actif.
+Après implémentation : 115 tests verts. Plus 7 tests de bout en bout contre la vraie API
+(`e2e/live/auth.spec.ts`, `e2e/playwright.live.config.ts`).
+
+### Même origine
+
+- `next.config.mjs` réécrit `/api/v1/<préfixe>` et `/api/v1/<préfixe>/:path*` vers `API_INTERNAL_URL`
+  (http(s), sans chemin ni identifiants, défaut `http://127.0.0.1:8000`), pour une **liste blanche**
+  de préfixes (`auth`, `me`, `dashboard`, `stream`, `incidents`, `sources`, `connectors`, `attacks`,
+  `search`, `team`). Aucun joker sous `/api/v1/` (testé).
+- **Webhook** : jamais réécrit, et `src/proxy.ts` répond 404 à `/api/v1/ingest…` après normalisation
+  (décodage, casse, `//`, `\`, `..`) : 9 écritures testées, et vérifié sur le serveur réel.
+- Les écrans serveur lisent l'API **directement** (`lib/api/server.ts`, `API_INTERNAL_URL`) avec le
+  **seul cookie d'accès** de la requête, en lecture seule. 401 → `/resume`, 404 → page 404.
+- Le navigateur appelle `/api/v1` (`lib/api/client.ts`) : chemins validés (pas d'URL absolue, pas de
+  `..`, pas de webhook), `credentials: same-origin`, `X-CSRF-Token` sur toute requête qui modifie.
+- Vérifié de bout en bout : l'`Origin` du navigateur traverse la réécriture et l'API l'accepte.
+
+### Jetons et cookies
+
+- Le front ne lit qu'un cookie : `__Host-clearsoc_csrf` (`lib/api/csrf.ts`, seul fichier qui touche
+  `document.cookie`, test d'architecture). Jetons d'accès et de refresh : HttpOnly, invisibles pour
+  JavaScript (vérifié dans un vrai navigateur : `document.cookie` ne montre que le CSRF).
+- Rien dans `localStorage`, `sessionStorage` ni IndexedDB : règle ESLint (`no-restricted-globals`,
+  `no-restricted-properties`), test d'architecture, et test qui piège ces globales pendant un refresh.
+- **Limite** : le mode `AUTH_COOKIE_MODE=insecure-dev` (cookies sans préfixe, pour Safari) n'est pas
+  pris en charge par le front, qui ne lit que le nom préfixé. Développement sous Chrome ou Firefox.
+
+### Refresh sérialisé entre onglets (`lib/api/refresh.ts`)
+
+- **Web Locks** (`navigator.locks`, verrou `clearsoc:auth-refresh`) : un refresh à la fois pour toute
+  l'origine. L'onglet suivant envoie le cookie déjà renouvelé (valide), ou saute son refresh si un
+  autre onglet vient de réussir (annonce sur le BroadcastChannel `clearsoc:auth`, au mieux).
+- **Repli BroadcastChannel** (sans Web Locks) : chaque onglet annonce sa demande, la plus ancienne
+  l'emporte (60 ms d'écoute), les autres attendent son résultat (8 s au plus, puis nouvelle élection).
+- Dans un onglet, des 401 simultanés partagent le même refresh. Une panne réseau donne `false`.
+- Le canal ne transporte jamais de jeton, seulement « fait / raté ».
+- **Tests** : faux serveur qui applique la règle de l'API (rotation, réutilisation = famille
+  révoquée). Le témoin sans sérialisation fait tomber la session ; deux et trois onglets, avec verrou
+  ou en repli, ne la font jamais tomber. **De bout en bout** : témoin (deux POST simultanés → 204 et
+  401, session perdue), puis deux onglets qui reprennent la session en même temps, deux fois de
+  suite → session ouverte.
+
+### Pages d'authentification
+
+- Groupes de routes : `app/(app)/` (écrans existants, déplacés sans changement, layout avec sidebar)
+  et `app/(auth)/` (`/login`, `/register`, `/resume`, sans sidebar). Composants dans
+  `components/auth/` (`AuthLayout`, `AuthCard`, `LoginForm`, `RegisterForm`, `ResumeSession`,
+  `FormError`), construits sur `Input`, `Button` et les tokens existants.
+- **Inscription** : 202 puis connexion enchaînée par le front. Si cette connexion échoue (adresse
+  déjà prise avec un autre mot de passe, verrou…), le message ne dit pas pourquoi.
+- **Messages uniformes** (`lib/auth-messages.ts`) : e-mail inconnu et mauvais mot de passe donnent le
+  même texte (testé en unitaire et dans le navigateur) ; 429 = attente, identique pour tout e-mail.
+- `?next=` validé par `safeNextPath` : chemin interne seulement (16 cas refusés : `//`, `/\`,
+  encodés, caractères de contrôle, pages d'authentification, API).
+- **Écart au plan (3.5)** : pas de « refresh silencieux dans le middleware ». Le cookie de refresh est
+  limité au chemin `/api/v1/auth/refresh` (D-10) : le proxy ne le reçoit jamais. Le proxy renvoie donc
+  vers `/resume` (session encore ouverte : cookie CSRF présent, jeton d'accès expiré) ou `/login`
+  (aucune session) ; `/resume` rafraîchit depuis le navigateur puis revient à la page demandée.
+  Le proxy ne vérifie pas le jeton : l'API décide.
+
+### XSS
+
+- Tout texte de l'API est rendu comme du texte : aucun `dangerouslySetInnerHTML`, `innerHTML`,
+  `insertAdjacentHTML`, `eval`, `new Function` ni `srcDoc` dans `src/` (test d'architecture), et
+  **`react/no-danger` en erreur** dans ESLint (test qui lance ESLint sur un extrait). Aucune
+  bibliothèque de rendu Markdown ou HTML dans les dépendances (testé).
+- Valeurs hostiles (`<script>`, `onerror`, `onload`, `javascript:`, Markdown, gabarit) injectées dans
+  tous les champs texte des composants qui affichent des données de l'API : aucun élément ni attribut
+  actif dans le HTML produit. Le test de page complète avec un scénario hostile vient en partie B,
+  quand les écrans liront l'API.
+- Liens externes : `safeExternalHref` (`https:` uniquement, sans identifiants, sans espace ni
+  caractère de contrôle ; 13 cas refusés). Aucun champ de lien n'existe encore dans le contrat.
+
+### En-têtes de sécurité
+
+- **CSP** posée par le proxy, avec un nonce neuf à chaque requête (Next le pose sur ses scripts ;
+  vérifié : aucun script sans nonce dans la page servie) :
+  `default-src 'self'; script-src 'self' 'nonce-…' 'strict-dynamic'; style-src 'self' 'unsafe-inline';
+  img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none';
+  form-action 'self'; frame-ancestors 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'`.
+  En développement seulement : `'unsafe-eval'` (React) et `ws:` (rechargement à chaud).
+- Le nonce impose le rendu à la demande : `await connection()` dans le layout racine (toutes les pages
+  passent en `ƒ`). Aucun changement visuel.
+- **`style-src 'unsafe-inline'`** : écart assumé. React et Framer Motion posent des attributs `style`
+  (positions, opacités) qu'un nonce ne couvre pas. Le risque est une injection de CSS, pas de script.
+- `next.config.mjs` (toutes les réponses) : `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`,
+  `Permissions-Policy` restrictive, `poweredByHeader: false`.
+- Vérifié : la suite de console Playwright est propre sur tous les écrans (aucune violation de CSP).
+
+### À ajuster en 3.6 (Docker)
+
+- `API_INTERNAL_URL=http://api:8000` **au moment de `next build`** : les réécritures sont figées dans
+  le build (`routes-manifest.json`, vérifié), pas relues au démarrage. Aussi à l'exécution
+  (`lib/api/server.ts`).
+- `APP_ORIGIN` de l'API = origine publique du front ; `TRUSTED_PROXY_HOPS=1` (la réécriture de Next
+  ajoute `X-Forwarded-For`).
+- Derrière HTTPS : ajouter `upgrade-insecure-requests` à la CSP et `Strict-Transport-Security`
+  (absents tant que le front est servi en http local, sinon les ressources passeraient en https).
+- Le webhook doit être exposé à part (port ou chemin du proxy d'entrée vers l'API), jamais par Next.
+- Envisager `report-to` pour remonter les violations de CSP.
+
+### Autres constats
+
+- **Capture `map`** (desktop et mobile) : différente de la référence **avant** cette étape. Le commit
+  de la 3.3 a ajouté l'attribution DB-IP en pied de carte sans mettre à jour la référence. Les 59
+  autres captures sont identiques (lancées avec un cookie d'accès factice, puisque les écrans exigent
+  maintenant une session). La référence sera revue en partie B.
+- **`next build`** s'interrompt une fois sur deux sur un avis de sécurité de Next.js (`next` 16.0.0 à
+  16.4.4, avis modérés, dont deux concernent un front qui relaie des réponses : GHSA-pc58-hwjq-p385,
+  GHSA-f3mh-rxg3-f5g2). Correctif en 16.4.5 et plus. Prévu avec `npm audit` en partie C.
+
