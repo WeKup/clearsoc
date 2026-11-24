@@ -1,0 +1,213 @@
+[
+  {
+    "AccountId": "412958307716",
+    "Arn": "arn:aws:guardduty:eu-west-3:412958307716:detector/6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87/finding/4ac8e1b29f7d4c3a8e6f5d4c3b2a1908",
+    "CreatedAt": "2026-11-21T02:49:10.000Z",
+    "Description": "An IAM entity invoked an S3 API in a suspicious way.",
+    "Id": "4ac8e1b29f7d4c3a8e6f5d4c3b2a1908",
+    "Partition": "aws",
+    "Region": "eu-west-3",
+    "Resource": {
+      "AccessKeyDetails": {
+        "AccessKeyId": "AKIAIOSFODNN7EXAMPLE",
+        "PrincipalId": "AIDAJQABLZS4A3QDU576Q",
+        "UserName": "deploy-bot",
+        "UserType": "IAMUser"
+      },
+      "S3BucketDetails": [
+        {
+          "Arn": "arn:aws:s3:::acme-prod-uploads",
+          "Name": "acme-prod-uploads",
+          "Type": "Destination"
+        }
+      ],
+      "ResourceType": "S3Bucket"
+    },
+    "SchemaVersion": "2.0",
+    "Service": {
+      "Action": {
+        "ActionType": "AWS_API_CALL",
+        "AwsApiCallAction": {
+          "Api": "GetObject",
+          "CallerType": "Remote IP",
+          "RemoteIpDetails": {
+            "City": {
+              "CityName": "Amsterdam"
+            },
+            "Country": {
+              "CountryCode": "NL",
+              "CountryName": "Netherlands"
+            },
+            "GeoLocation": {
+              "Lat": 52.37,
+              "Lon": 4.9
+            },
+            "IpAddressV4": "198.51.100.23",
+            "Organization": {
+              "Asn": "64496",
+              "AsnOrg": "Example Hosting",
+              "Isp": "Example Hosting",
+              "Org": "Example Hosting"
+            }
+          },
+          "ServiceName": "s3.amazonaws.com"
+        }
+      },
+      "Archived": false,
+      "Count": 214,
+      "DetectorId": "6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87",
+      "EventFirstSeen": "2026-11-21T02:49:10.000Z",
+      "EventLastSeen": "2026-11-21T02:52:04.000Z",
+      "ResourceRole": "TARGET",
+      "ServiceName": "guardduty"
+    },
+    "Severity": 8,
+    "Title": "Anomalous S3 GetObject API calls by deploy-bot.",
+    "Type": "Exfiltration:S3/AnomalousBehavior",
+    "UpdatedAt": "2026-11-21T02:52:04.000Z"
+  },
+  {
+    "AccountId": "412958307716",
+    "Arn": "arn:aws:guardduty:eu-west-3:412958307716:detector/6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87/finding/1d7f30aa2b3c4d5e6f708192a3b4c5d6",
+    "CreatedAt": "2026-11-21T02:47:52.000Z",
+    "Description": "API ListBuckets was invoked from an IP address on a custom threat list.",
+    "Id": "1d7f30aa2b3c4d5e6f708192a3b4c5d6",
+    "Partition": "aws",
+    "Region": "eu-west-3",
+    "Resource": {
+      "AccessKeyDetails": {
+        "AccessKeyId": "AKIAIOSFODNN7EXAMPLE",
+        "UserName": "deploy-bot",
+        "UserType": "IAMUser"
+      },
+      "ResourceType": "AccessKey"
+    },
+    "SchemaVersion": "2.0",
+    "Service": {
+      "Action": {
+        "ActionType": "AWS_API_CALL",
+        "AwsApiCallAction": {
+          "Api": "ListBuckets",
+          "RemoteIpDetails": {
+            "Country": {
+              "CountryCode": "NL",
+              "CountryName": "Netherlands"
+            },
+            "GeoLocation": {
+              "Lat": 52.37,
+              "Lon": 4.9
+            },
+            "IpAddressV4": "198.51.100.23"
+          },
+          "ServiceName": "s3.amazonaws.com"
+        }
+      },
+      "Archived": false,
+      "Count": 1,
+      "DetectorId": "6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87",
+      "EventFirstSeen": "2026-11-21T02:47:52.000Z",
+      "EventLastSeen": "2026-11-21T02:47:52.000Z",
+      "ServiceName": "guardduty"
+    },
+    "Severity": 5,
+    "Title": "API ListBuckets was invoked from an IP address on a custom threat list.",
+    "Type": "UnauthorizedAccess:IAMUser/MaliciousIPCaller.Custom",
+    "UpdatedAt": "2026-11-21T02:47:52.000Z"
+  },
+  {
+    "AccountId": "412958307716",
+    "Arn": "arn:aws:guardduty:eu-west-3:412958307716:detector/6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87/finding/9b2c4e6f8a0d1e3f5a7c9e1b3d5f7a90",
+    "CreatedAt": "2026-11-21T01:10:00.000Z",
+    "Description": "Amazon S3 bucket acme-prod-exports was granted anonymous access.",
+    "Id": "9b2c4e6f8a0d1e3f5a7c9e1b3d5f7a90",
+    "Partition": "aws",
+    "Region": "eu-west-3",
+    "Resource": {
+      "AccessKeyDetails": {
+        "AccessKeyId": "AKIAI44QH8DHBEXAMPLE",
+        "UserName": "jdupont",
+        "UserType": "IAMUser"
+      },
+      "S3BucketDetails": [
+        {
+          "Arn": "arn:aws:s3:::acme-prod-exports",
+          "Name": "acme-prod-exports",
+          "Type": "Destination"
+        }
+      ],
+      "ResourceType": "S3Bucket"
+    },
+    "SchemaVersion": "2.0",
+    "Service": {
+      "Action": {
+        "ActionType": "AWS_API_CALL",
+        "AwsApiCallAction": {
+          "Api": "PutBucketPolicy",
+          "RemoteIpDetails": {
+            "Country": {
+              "CountryCode": "FR"
+            },
+            "IpAddressV4": "203.0.113.10"
+          },
+          "ServiceName": "s3.amazonaws.com"
+        }
+      },
+      "Archived": false,
+      "Count": 1,
+      "DetectorId": "6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87",
+      "EventFirstSeen": "2026-11-21T01:10:00.000Z",
+      "EventLastSeen": "2026-11-21T01:10:00.000Z",
+      "ServiceName": "guardduty"
+    },
+    "Severity": 8,
+    "Title": "Amazon S3 Block Public Access was disabled for S3 bucket acme-prod-exports.",
+    "Type": "Policy:S3/BucketAnonymousAccessGranted",
+    "UpdatedAt": "2026-11-21T01:10:00.000Z"
+  },
+  {
+    "AccountId": "412958307716",
+    "Arn": "arn:aws:guardduty:eu-west-3:412958307716:detector/6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87/finding/7e1f2a3b4c5d6e7f8091a2b3c4d5e6f7",
+    "CreatedAt": "2026-11-21T00:20:00.000Z",
+    "Description": "198.51.100.77 is performing SSH brute force attacks against i-0a1b2c3d4e5f60718.",
+    "Id": "7e1f2a3b4c5d6e7f8091a2b3c4d5e6f7",
+    "Partition": "aws",
+    "Region": "eu-west-3",
+    "Resource": {
+      "InstanceDetails": {
+        "InstanceId": "i-0a1b2c3d4e5f60718",
+        "InstanceType": "t3.small"
+      },
+      "ResourceType": "Instance"
+    },
+    "SchemaVersion": "2.0",
+    "Service": {
+      "Action": {
+        "ActionType": "NETWORK_CONNECTION",
+        "NetworkConnectionAction": {
+          "ConnectionDirection": "INBOUND",
+          "Protocol": "TCP",
+          "RemoteIpDetails": {
+            "Country": {
+              "CountryCode": "BR"
+            },
+            "GeoLocation": {
+              "Lat": -23.55,
+              "Lon": -46.63
+            },
+            "IpAddressV4": "198.51.100.77"
+          }
+        }
+      },
+      "Archived": false,
+      "Count": 412,
+      "DetectorId": "6ac4f1e2b7d94c0a8e5f3b2d1c0a9e87",
+      "EventFirstSeen": "2026-11-21T00:02:00.000Z",
+      "EventLastSeen": "2026-11-21T00:20:00.000Z",
+      "ServiceName": "guardduty"
+    },
+    "Severity": 2,
+    "Title": "198.51.100.77 is performing SSH brute force attacks against i-0a1b2c3d4e5f60718.",
+    "Type": "UnauthorizedAccess:EC2/SSHBruteForce",
+    "UpdatedAt": "2026-11-21T00:20:00.000Z"
+  }
+]

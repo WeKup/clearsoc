@@ -51,7 +51,12 @@ from clearsoc_agents.attacks import (
     origin_from_event,
 )
 from clearsoc_agents.base import BaseAgent, RetryPolicy
-from clearsoc_agents.correlation import Entity, entities_of, find_correlated_incident
+from clearsoc_agents.correlation import (
+    ROLE_FINDING,
+    Entity,
+    entities_of,
+    find_correlated_incident,
+)
 from clearsoc_agents.llm.context import MAX_CONTEXT_ALERTS, AlertFacts, build_context
 from clearsoc_agents.llm.template import TemplateProvider
 from clearsoc_db.models import (
@@ -74,7 +79,14 @@ from clearsoc_queue.streams import (
     Delivery,
     PermanentFailure,
 )
-from clearsoc_shared.enums import ActivityAction, ActorType, IncidentOrigin, Severity, TextSource
+from clearsoc_shared.enums import (
+    ActivityAction,
+    ActorType,
+    EntityKind,
+    IncidentOrigin,
+    Severity,
+    TextSource,
+)
 from clearsoc_shared.ocsf import OcsfEvent, parse_ocsf
 from clearsoc_shared.regions import region_location
 
@@ -93,6 +105,9 @@ class Analysis:
     incident_id: uuid.UUID | None
     created: bool = False
     attached: bool = False
+    # Faux pour la réémission d'un finding déjà rattaché, sans hausse de sévérité : l'incident
+    # en garde la trace, mais personne n'est prévenu une nouvelle fois.
+    notify: bool = True
 
 
 @dataclass(frozen=True)
@@ -154,11 +169,21 @@ class AnalystAgent(BaseAgent):
             event, origin = await _load_event(session, org, alert.raw_event_id)
             source = await _load_source(session, org, alert.source_id)
             entities = entities_of(event, _ip(alert))
+            finding = _finding_key(alert, event)
+            if finding is not None:
+                entities.append(Entity(EntityKind.FINDING, finding, ROLE_FINDING))
             incident_id = await find_correlated_incident(
                 session, org, entities, alert.occurred_at, is_demo=source.is_demo
             )
+            notify = True
             if incident_id is not None:
-                await _attach(session, org, incident_id, alert, event, source, entities, self.text)
+                reemitted = finding is not None and await _has_finding(
+                    session, org, incident_id, finding
+                )
+                raised = await _attach(
+                    session, org, incident_id, alert, event, source, entities, self.text
+                )
+                notify = raised or not reemitted
                 created = False
             elif alert.severity == Severity.INFO.value:
                 return Analysis(None)  # une info n'ouvre pas d'incident
@@ -169,7 +194,7 @@ class AnalystAgent(BaseAgent):
                 created = True
             if event is not None:
                 await self._record_attack(session, org, incident_id, alert, source, event)
-        return Analysis(incident_id, created=created, attached=not created)
+        return Analysis(incident_id, created=created, attached=not created, notify=notify)
 
     async def _record_attack(
         self,
@@ -215,6 +240,8 @@ class AnalystAgent(BaseAgent):
     async def _notify(self, org: uuid.UUID, result: Analysis) -> None:
         if result.incident_id is None or not (result.created or result.attached):
             return
+        if not result.notify:
+            return
         kind: NotificationType = "incident.created" if result.created else "incident.updated"
         try:
             await notify(self.redis, org, Notification(type=kind, entity_id=result.incident_id))
@@ -234,6 +261,28 @@ async def _lock_organization(session: AsyncSession, org: uuid.UUID) -> None:
     """
     key = literal(f"analyst:{org}")
     await session.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
+def _finding_key(alert: Alert, event: OcsfEvent | None) -> str | None:
+    """Identité du finding chez sa source (`finding.uid`), propre à la source de l'alerte."""
+    if event is None or event.finding is None or not event.finding.uid:
+        return None
+    return f"{alert.source_id}:{event.finding.uid}"
+
+
+async def _has_finding(
+    session: AsyncSession, org: uuid.UUID, incident_id: uuid.UUID, finding: str
+) -> bool:
+    """Le même finding est-il déjà rattaché à cet incident (réémission par la source) ?"""
+    found = await session.execute(
+        select(IncidentEntity.value).where(
+            IncidentEntity.organization_id == org,
+            IncidentEntity.incident_id == incident_id,
+            IncidentEntity.kind == EntityKind.FINDING.value,
+            IncidentEntity.value == finding,
+        )
+    )
+    return found.first() is not None
 
 
 def event_cve(event: OcsfEvent | None) -> str | None:
@@ -356,7 +405,8 @@ async def _attach(
     source: _SourceView,
     entities: list[Entity],
     text: TemplateProvider,
-) -> None:
+) -> bool:
+    """Rattache l'alerte. Renvoie vrai si la sévérité de l'incident a monté."""
     incident = (
         await session.execute(
             select(Incident).where(Incident.organization_id == org, Incident.id == incident_id)
@@ -365,7 +415,8 @@ async def _attach(
     incident.alert_count += 1
     incident.first_seen = min(incident.first_seen, alert.occurred_at)
     incident.last_seen = max(incident.last_seen, alert.last_occurred_at)
-    if _RANK[alert.severity] > _RANK[incident.severity]:
+    raised = _RANK[alert.severity] > _RANK[incident.severity]
+    if raised:
         incident.severity = alert.severity
     if incident.cve is None:
         incident.cve = event_cve(event)
@@ -385,6 +436,7 @@ async def _attach(
         alert_count=incident.alert_count,
     )
     _apply_text(incident, text.render(context).text)
+    return raised
 
 
 async def _incident_alerts(

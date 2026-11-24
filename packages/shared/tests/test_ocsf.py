@@ -272,3 +272,17 @@ def test_vulnerabilities_are_omitted_when_absent() -> None:
 )
 def test_invalid_vulnerabilities_are_rejected(bad: list[Any]) -> None:
     rejected(event(vulnerabilities=bad))
+
+
+# --- Identité d'un finding chez la source (3.2) : stable d'une mise à jour à l'autre ---------
+
+
+def test_a_finding_carries_its_stable_identity_at_the_source() -> None:
+    parsed = parse_ocsf(event(finding={"title": "x", "uid": "9b2c4e6f8a0d1e3f5a7c9e1b3d5f7a90"}))
+    assert parsed.finding is not None
+    assert parsed.finding.uid == "9b2c4e6f8a0d1e3f5a7c9e1b3d5f7a90"
+
+
+@pytest.mark.parametrize("uid", ["", "a" + chr(10) + "b", "x" * 257])
+def test_an_invalid_finding_identity_is_refused(uid: str) -> None:
+    rejected(event(finding={"title": "x", "uid": uid}))

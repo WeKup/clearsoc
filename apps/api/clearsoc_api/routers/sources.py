@@ -1,5 +1,5 @@
-"""Sources : liste, création (webhook en 2.8, GitHub en 3.1), reconnexion, rotation du
-secret ; catalogue.
+"""Sources : liste, création (webhook en 2.8, GitHub en 3.1, AWS en 3.2), reconnexion,
+remplacement des credentials, rotation du secret ; catalogue.
 
 Le secret d'un webhook n'est renvoyé qu'à la création et à la rotation, dans une réponse
 `no-store` (toute l'API l'est), et jamais écrit dans un log ni dans le journal. Le jeton
@@ -12,11 +12,13 @@ import uuid
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Path, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import Field, SecretStr, StringConstraints
+from pydantic import BaseModel, Field, SecretStr, StringConstraints, ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from clearsoc_connectors.aws import AwsCredentials, InvalidAwsCredentials, insert_aws_source
 from clearsoc_connectors.base import feature_notice
 from clearsoc_connectors.github import (
     GithubCredentials,
@@ -94,22 +96,55 @@ class GithubSourceBody(StrictModel):
     token: Annotated[SecretStr, Field(min_length=1, max_length=300)]
 
 
-class ReplaceCredentialsBody(StrictModel):
+AccessKeyId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
+SecretAccessKey = Annotated[SecretStr, Field(min_length=1, max_length=128)]
+
+
+class AwsSourceBody(StrictModel):
+    """Clé d'accès d'un utilisateur IAM en lecture seule et sa région (3.2).
+
+    Jamais d'URL d'endpoint : la région est prise dans une liste blanche et botocore en déduit
+    l'endpoint officiel. Le secret est un `SecretStr`.
+    """
+
+    service: Literal["aws"]
+    name: Name
+    accessKeyId: AccessKeyId  # noqa: N815 - nom du champ JSON
+    secretAccessKey: SecretAccessKey  # noqa: N815 - nom du champ JSON
+    region: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+
+
+class GithubReplacement(StrictModel):
     """Nouveau jeton d'une source GitHub. L'organisation suivie ne change pas (`account`)."""
 
     token: Annotated[SecretStr, Field(min_length=1, max_length=300)]
 
 
-class PolledSourceBody(StrictModel):
-    """AWS (3.2), GCP (D-13) : reconnus, refusés tant que leur connecteur n'est pas
-    disponible. Leurs credentials auront chacun leur schéma strict à leur étape."""
+class AwsReplacement(StrictModel):
+    """Nouvelle clé d'une source AWS. La région suivie ne change pas (`region`)."""
 
-    service: Literal["aws", "gcp"]
+    accessKeyId: AccessKeyId  # noqa: N815 - nom du champ JSON
+    secretAccessKey: SecretAccessKey  # noqa: N815 - nom du champ JSON
+
+
+# Champ du connecteur → champ JSON de l'API, pour nommer l'erreur sans recopier la valeur.
+_AWS_FIELDS = {
+    "access_key_id": "accessKeyId",
+    "secret_access_key": "secretAccessKey",
+    "region": "region",
+}
+
+
+class PolledSourceBody(StrictModel):
+    """GCP (D-13) : reconnu, refusé tant que son connecteur n'est pas disponible."""
+
+    service: Literal["gcp"]
     name: Name
 
 
 CreateSourceBody = Annotated[
-    WebhookSourceBody | GithubSourceBody | PolledSourceBody, Field(discriminator="service")
+    WebhookSourceBody | GithubSourceBody | AwsSourceBody | PolledSourceBody,
+    Field(discriminator="service"),
 ]
 
 
@@ -176,6 +211,8 @@ async def create_source(
     deps = api_deps(request)
     if isinstance(body, GithubSourceBody):
         return await _create_github_source(body, deps, principal)
+    if isinstance(body, AwsSourceBody):
+        return await _create_aws_source(body, deps, principal)
     async with mutation(deps, principal.organization_id) as session:
         try:
             created = await insert_webhook_source(
@@ -266,59 +303,120 @@ async def reconnect(
         return {"source": present_source(await _source(session, principal.organization_id, wanted))}
 
 
+async def _create_aws_source(body: AwsSourceBody, deps: "ApiDeps", principal: Principal) -> Any:
+    try:
+        credentials = AwsCredentials.parse(
+            {
+                "access_key_id": body.accessKeyId,
+                "secret_access_key": body.secretAccessKey.get_secret_value(),
+                "region": body.region,
+            }
+        )
+    except InvalidAwsCredentials as exc:
+        raise invalid_request(f"body.aws.{_AWS_FIELDS[exc.field]}") from None
+    async with mutation(deps, principal.organization_id) as session:
+        source_id = await insert_aws_source(
+            session,
+            deps.cipher,
+            principal.organization_id,
+            name=body.name,
+            credentials=credentials,
+            created_by=principal.user_id,
+        )
+        await _journal(session, principal, OrganizationAction.SOURCE_CREATED, source_id, "aws")
+        source = present_source(await _source(session, principal.organization_id, source_id))
+    return JSONResponse(status_code=201, content={"source": source})
+
+
+def _validated[ModelT: BaseModel](model: type[ModelT], body: dict[str, Any]) -> ModelT:
+    """Le corps validé par le schéma du service de la source, erreurs au format habituel."""
+    try:
+        return model.model_validate(body)
+    except ValidationError as exc:
+        errors = exc.errors(include_input=False, include_url=False, include_context=False)
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in errors]
+        ) from None
+
+
+def _replacement(service: str, account: str, region: str | None, body: dict[str, Any]) -> Any:
+    """Les nouvelles credentials, selon le service. Le reste de la source ne change pas."""
+    if service == Service.GITHUB.value:
+        github = _validated(GithubReplacement, body)
+        try:
+            return GithubCredentials.parse(
+                {"organization": account, "token": github.token.get_secret_value()}
+            )
+        except InvalidGithubCredentials as exc:
+            raise invalid_request(f"body.{exc.field}") from None
+    keys = _validated(AwsReplacement, body)
+    try:
+        return AwsCredentials.parse(
+            {
+                "access_key_id": keys.accessKeyId,
+                "secret_access_key": keys.secretAccessKey.get_secret_value(),
+                "region": region,
+            }
+        )
+    except InvalidAwsCredentials as exc:
+        raise invalid_request(f"body.{_AWS_FIELDS[exc.field]}") from None
+
+
 @router.put("/sources/{id}/credentials")
 async def replace_credentials(
     source_id: Annotated[str, Path(alias="id")],
-    body: Annotated[ReplaceCredentialsBody, Body()],
+    body: Annotated[dict[str, Any], Body()],
     request: Request,
     principal: CsrfPrincipal,
 ) -> Any:
-    """Remplace le jeton d'une source GitHub (révoqué, expiré, ou par précaution).
+    """Remplace les credentials d'une source GitHub (`{token}`) ou AWS (`{accessKeyId,
+    secretAccessKey}`) : révoquées, expirées, ou par précaution.
 
-    Le nouveau jeton est chiffré et écrase l'ancien dans la même ligne ; la source repasse
-    `syncing`, son erreur est effacée, et c'est le poller des agents qui le validera au
-    prochain cycle (l'API n'appelle jamais GitHub). Ni l'ancien ni le nouveau jeton
-    n'apparaissent dans la réponse, le journal ou les logs. Source absente, d'une autre
-    organisation, désactivée ou qui n'est pas GitHub : 404 identique.
+    Les nouvelles credentials sont chiffrées et écrasent les anciennes dans la même ligne ; la
+    source repasse `syncing`, son erreur est effacée, et c'est le poller des agents qui les
+    validera au prochain cycle (l'API n'appelle jamais la source). Pour AWS, l'identifiant de
+    clé masqué affiché (`account`) suit la nouvelle clé ; la région ne change pas. Rien des
+    credentials, anciennes ou nouvelles, n'apparaît dans la réponse, le journal ou les logs.
+    Source absente, d'une autre organisation, désactivée, ou sans credentials à remplacer
+    (webhook) : 404 identique. Le corps est validé APRÈS la recherche de la source, avec le
+    schéma de son service.
     """
     wanted = parse_source_id(source_id)
     deps = api_deps(request)
     async with mutation(deps, principal.organization_id) as session:
         current = (
             await session.execute(
-                select(Source.status, Source.account)
+                select(Source.status, Source.account, Source.service, Source.region)
                 .where(
                     Source.organization_id == principal.organization_id,
                     Source.id == wanted,
                     Source.enabled.is_(True),
-                    Source.service == Service.GITHUB.value,
+                    Source.service.in_([Service.GITHUB.value, Service.AWS.value]),
                 )
                 .with_for_update()
             )
         ).one_or_none()
         if current is None:
             raise not_found()
-        try:
-            credentials = GithubCredentials.parse(
-                {"organization": current.account, "token": body.token.get_secret_value()}
-            )
-        except InvalidGithubCredentials as exc:
-            raise invalid_request(f"body.{exc.field}") from None
+        credentials = _replacement(current.service, current.account, current.region, body)
+        values: dict[str, Any] = {
+            "credentials_encrypted": deps.cipher.encrypt_credentials(credentials.to_json()),
+            "status": SourceStatus.SYNCING.value,
+            "error": None,
+        }
+        if isinstance(credentials, AwsCredentials):
+            values["account"] = credentials.account_label
         await session.execute(
             update(Source)
             .where(Source.organization_id == principal.organization_id, Source.id == wanted)
-            .values(
-                credentials_encrypted=deps.cipher.encrypt_credentials(credentials.to_json()),
-                status=SourceStatus.SYNCING.value,
-                error=None,
-            )
+            .values(**values)
         )
         await _journal(
             session,
             principal,
             OrganizationAction.SOURCE_CREDENTIALS_REPLACED,
             wanted,
-            "github",
+            current.service,
             from_status=current.status,
         )
         return {"source": present_source(await _source(session, principal.organization_id, wanted))}

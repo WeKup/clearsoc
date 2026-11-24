@@ -20,6 +20,7 @@ from clearsoc_db.tenancy import tenant_session
 from clearsoc_shared.crypto import CredentialCipher
 from clearsoc_shared.enums import Service
 
+from .aws import AwsConnector
 from .base import BaseConnector, ConnectorContext, ConnectorMode, Permission
 from .gcp import GcpConnector
 from .github import GithubConnector
@@ -50,8 +51,8 @@ def check_connector(cls: type[BaseConnector]) -> None:
 
 _CONNECTORS: Mapping[Service, type[BaseConnector]] = MappingProxyType(
     {
-        # AWS (3.2) s'ajoute ici.
         Service.WEBHOOK: WebhookConnector,
+        Service.AWS: AwsConnector,
         Service.GITHUB: GithubConnector,
         Service.GCP: GcpConnector,
     }

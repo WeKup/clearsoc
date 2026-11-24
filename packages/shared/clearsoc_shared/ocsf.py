@@ -336,6 +336,9 @@ class Finding(_OcsfModel):
     """Détail d'un finding (vulnérabilité, secret exposé, configuration)."""
 
     title: ShortText | None = None
+    # Identité du finding chez la source, stable d'une mise à jour à l'autre (OCSF
+    # `finding_info.uid`) : une réémission du même finding est reconnue sans logique de source.
+    uid: ShortText | None = None
     types: Annotated[list[ShortText], Field(max_length=MAX_LIST_ITEMS)] = Field(
         default_factory=list
     )

@@ -32,6 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api_support import ClientFactory
 from auth_support import PREFIX, csrf
+from aws_support import ACCESS_KEY_ID as AWS_KEY_ID
+from aws_support import SECRET_ACCESS_KEY
 from github_support import FINE_GRAINED_TOKEN
 from world import ACCESS_KEY_ID, World, build_world
 
@@ -186,6 +188,18 @@ async def test_response_matches_the_front_types(method: str, template: str, worl
     response = await _call(world.a.client, method, _target(world, template, contract), contract)
     assert response.status_code == contract.status, response.text
     assert response.headers["content-type"] == "application/json"
+    assert_matches(contract.definition, response.json())
+
+
+async def test_aws_credentials_replacement_matches_the_front_types(world: World) -> None:
+    contract = Contract(
+        "ApiSourceCredentialsReplaced",
+        body={"accessKeyId": AWS_KEY_ID, "secretAccessKey": SECRET_ACCESS_KEY},
+        own_index=0,
+    )
+    path = _target(world, "/sources/{id}/credentials", contract)
+    response = await _call(world.a.client, "PUT", path, contract)
+    assert response.status_code == 200, response.text
     assert_matches(contract.definition, response.json())
 
 

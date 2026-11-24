@@ -1,7 +1,7 @@
 # Ajouter un connecteur
 
-> Premier jet (étape 2.5), complété à l'étape 3.1 (GitHub). Version finale à l'étape 3.2, après AWS.
-> Exemple complet : `clearsoc_connectors/github.py` et ses tests.
+> Premier jet (étape 2.5), complété aux étapes 3.1 (GitHub) et 3.2 (AWS).
+> Exemples complets : `clearsoc_connectors/github.py` (API HTTP, httpx) et `clearsoc_connectors/aws.py` (SDK, boto3), avec leurs tests. Outils communs : `clearsoc_connectors/sanitize.py`.
 
 Un connecteur fait trois choses : **s'authentifier, récupérer des événements, les traduire en OCSF**. Tout le reste (retry, limite de débit, reprise du backfill, statut de la source, écriture en base, publication, déduplication, corrélation, UI) est fourni par le socle. S'il faut toucher aux agents pour ajouter une source, c'est que le connecteur fait trop.
 
@@ -48,6 +48,7 @@ class AcmeConnector(BaseConnector):
 |---|---|---|
 | Timeout, 5xx, limite de débit de la source | `TransientError(message, retry_after=…)` | Retry avec backoff exponentiel et gigue (`RETRY`), `retry_after` respecté jusqu'à 15 min |
 | Credential révoquée, droits retirés, fonctionnalité **indispensable** absente | `PermanentError(message)` | Pas de retry, source en `error` |
+| Service désactivé chez le client (GuardDuty sans détecteur dans la région) | `report_feature(nom, available=False, message=…)` | Comme une fonctionnalité facultative : source `online`, `notice`, autres flux continués |
 | Fonctionnalité **facultative** absente de l'offre ou du jeton (secret scanning sans Secret Protection, journal d'audit hors Enterprise) | `await self.report_feature(nom, available=False, message=…)`, puis passer au flux suivant | La source reste `online` ; le message est publié dans `ApiSource.notice` (`feature_notice`) ; les autres flux continuent. Il disparaît dès que la fonctionnalité répond (`available=True`) |
 | Bug | (rien) | Source en `error` avec un message générique, l'exception remonte |
 
@@ -59,6 +60,7 @@ Remplir le sous-ensemble de `clearsoc_shared/ocsf.py` et rien d'autre (tout cham
 
 | Champ | Règle |
 |---|---|
+| (tout texte) | Passe par `sanitize.text` / `sanitize.trim` : caractères invisibles retirés, secrets masqués, longueur bornée. |
 | `class_uid`, `category_uid`, `activity_id` | Classe OCSF officielle la plus proche (Detection Finding 2004, Vulnerability Finding 2002, Authentication 3002…). Pas de valeur inventée. |
 | `severity_id` | Sévérité de la source traduite en 0–6. Elle ne décide pas seule de la sévérité finale : ce sont les règles R-… (2.6). |
 | `status_id` | Issue de l'activité : `2` (échec) pour une connexion refusée. Sans lui, R-BRUTEFORCE ne compte rien. |
@@ -67,7 +69,8 @@ Remplir le sous-ensemble de `clearsoc_shared/ocsf.py` et rien d'autre (tout cham
 | `actor`, `src_endpoint`, `resource` | Qui, d'où, sur quoi. Ces champs alimentent la corrélation entre sources. |
 | `finding` | Titre, types, CVSS, CVE pour les vulnérabilités et secrets. |
 | `vulnerabilities[].cve.uid` | **La CVE, toujours ici** quand la source la donne (champ structuré, jamais extraite d'un titre), et la même dans `finding.cve_uids` (lue par les templates). |
-| `metadata` | `service`, `product`, et **`original_event_id`** (indispensable à la déduplication). |
+| `metadata` | `service`, `product`, et **`original_event_id`** (indispensable à la déduplication). Le même événement lu par deux chemins (région de la source et us-east-1) doit garder le même identifiant. |
+| `finding.uid` | Identité du finding chez la source, **stable d'une mise à jour à l'autre** (identifiant GuardDuty). Une réémission du même finding est rattachée sans nouvelle notification si la sévérité ne monte pas. |
 
 Le payload brut est conservé dans `raw_events.payload` (borné : profondeur 6, 64 clés par objet, 256 Ko). Une réponse d'API dépasse vite ces bornes (l'objet `repository` de GitHub a plus de 64 clés) : le connecteur la **réduit aux champs qu'il utilise** avant de la confier au socle (`raw_record` de GitHub), en nettoie les textes et y **masque tout secret** (un secret détecté n'entre jamais en clair dans le payload). Rien de ce qui n'est pas mappé n'est interprété.
 
@@ -121,7 +124,7 @@ Chaque connecteur couvre au moins 5 types d'événements, chacun avec son `event
 
 ## 6. Tests attendus
 
-Aucun appel réseau en test : réponses enregistrées (`httpx.MockTransport` pour HTTP, comme `github_support.FakeGithub` ; `Stubber` pour boto3). Tests réels facultatifs sous un marqueur (`-m live_<service>`).
+Aucun appel réseau en test : réponses enregistrées (`httpx.MockTransport` pour HTTP, comme `github_support.FakeGithub` ; pour un SDK, de faux clients pour les réponses malformées, `aws_support.FakeAws`, et le `Stubber` de botocore pour vérifier les paramètres contre le modèle officiel, `aws_support.StubbedAws`). Tests réels facultatifs sous un marqueur (`-m live_<service>`), avec des variables d'environnement dédiées.
 
 - [ ] `normalize` : un test par type d'événement, contre sa fixture (champs OCSF exacts).
 - [ ] Un événement malformé est écarté sans arrêter la synchronisation.
@@ -141,6 +144,8 @@ Aucun appel réseau en test : réponses enregistrées (`httpx.MockTransport` pou
 
 - Écrire dans `raw_events` ou publier sur Redis directement : **tout passe par `ingest()`** (un test d'architecture le vérifie).
 - Prendre l'organisation ailleurs que dans `context.source`.
+- Laisser l'utilisateur ou l'environnement choisir un endpoint : une région en liste blanche, l'endpoint officiel déduit par le SDK et vérifié à la connexion (AWS : `ignore_configured_endpoint_urls`, ni FIPS ni dual-stack).
+- Laisser un SDK faire ses propres reprises (botocore : `total_max_attempts: 1`) ou journaliser ses requêtes signées (fixer ses loggers à WARNING : botocore écrit l'en-tête `Authorization` en DEBUG).
 - Suivre une URL lue dans un événement ou une réponse (SSRF), y compris un en-tête `Link` de pagination : n'en garder que le curseur et reconstruire l'URL. Vérifier l'hôte de chaque requête avant d'y ajouter la credential, ne suivre aucune redirection, borner délais, taille de réponse et nombre de pages.
 - Lancer un sous-processus.
 - Garder des credentials en clair hors de `context.credentials`, ou les loguer.

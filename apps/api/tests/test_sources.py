@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api_support import NOW, ClientFactory
 from auth_support import PREFIX, csrf
+from aws_support import ACCESS_KEY_ID, SECRET_ACCESS_KEY
 from clearsoc_shared.crypto import CredentialCipher
 from connectors_support import encode, signed_headers
 from github_support import CLASSIC_TOKEN, FINE_GRAINED_TOKEN
@@ -92,7 +93,7 @@ async def test_webhook_source_is_created_with_its_secret_shown_once(
     ("body", "code"),
     [
         ({"service": "gcp", "name": "Projet"}, "connector_unavailable"),  # D-13
-        ({"service": "aws", "name": "Prod"}, "connector_unavailable"),  # 3.2
+        ({"service": "aws", "name": "Prod"}, "invalid_request"),  # 3.2 : clés requises
         ({"service": "github", "name": "Org"}, "invalid_request"),  # 3.1 : jeton requis
         ({"service": "azure", "name": "x"}, "invalid_request"),
         ({"service": "webhook", "name": "x", "fieldMapping": {"ip": "a..b"}}, "invalid_request"),
@@ -314,7 +315,7 @@ async def test_an_invalid_replacement_token_changes_nothing(
     assert NEW_TOKEN not in response.text + caplog.text
 
 
-@pytest.mark.parametrize("index", [0, 1])  # AWS, webhook : pas de jeton GitHub à remplacer
+@pytest.mark.parametrize("index", [1])  # webhook : rien à remplacer (AWS : tests plus bas)
 async def test_only_a_github_source_has_a_token_to_replace(
     index: int, world: World, seed_sessions: Sessions
 ) -> None:
@@ -336,6 +337,148 @@ async def test_replacing_requires_the_csrf_token(world: World, seed_sessions: Se
     response = await client.put(f"{SOURCES}/{target}/credentials", json={"token": NEW_TOKEN})
     assert response.status_code == 403
     assert await _stored_credentials(seed_sessions, target) == before
+
+
+# --- AWS (3.2) -------------------------------------------------------------------------------
+
+NEW_KEY_ID = "AKIA" + "TESTONLY" + "00000002"
+NEW_SECRET = "N3wOnly0" * 5
+
+
+async def _create_aws(client: httpx.AsyncClient, **body: Any) -> httpx.Response:
+    payload = {
+        "service": "aws",
+        "name": "Prod",
+        "accessKeyId": ACCESS_KEY_ID,
+        "secretAccessKey": SECRET_ACCESS_KEY,
+        "region": "eu-west-3",
+        **body,
+    }
+    return await client.post(SOURCES, json=payload, headers=csrf(client))
+
+
+async def test_aws_source_is_created_encrypted_with_a_masked_key(
+    world: World,
+    seed_sessions: Sessions,
+    cipher: CredentialCipher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    response = await _create_aws(client)
+    assert response.status_code == 201, response.text
+    created = response.json()
+    assert set(created) == {"source"}
+    source = created["source"]
+    masked = ACCESS_KEY_ID[:4] + "••••" + ACCESS_KEY_ID[-4:]
+    assert (source["service"], source["status"], source["account"]) == (
+        "aws",
+        "syncing",
+        f"{masked} · eu-west-3",
+    )
+    stored = await _stored_credentials(seed_sessions, source["id"])
+    assert SECRET_ACCESS_KEY.encode() not in stored
+    assert cipher.read_credentials(stored) == {
+        "access_key_id": ACCESS_KEY_ID,
+        "secret_access_key": SECRET_ACCESS_KEY,
+        "region": "eu-west-3",
+    }
+    journal = await _org_journal(seed_sessions, world)
+    assert [(r.action, r.metadata) for r in journal] == [("source_created", {"service": "aws"})]
+    everything = response.text + (await client.get(SOURCES)).text + str(journal) + caplog.text
+    assert SECRET_ACCESS_KEY not in everything
+    assert ACCESS_KEY_ID not in everything
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"accessKeyId": "ASIA" + "TESTONLY" + "00000001"}, "body.aws.accessKeyId"),
+        ({"accessKeyId": "x"}, "body.aws.accessKeyId"),
+        ({"secretAccessKey": "court"}, "body.aws.secretAccessKey"),
+        ({"secretAccessKey": SECRET_ACCESS_KEY + "\r\nX: y"}, "body.aws.secretAccessKey"),
+        ({"region": "eu-west-99"}, "body.aws.region"),
+        ({"region": "https://evil.example"}, "body.aws.region"),
+        ({"endpointUrl": "https://evil.example"}, "body.aws.<inconnu>"),
+        ({"region": 3}, "body.aws.region"),
+    ],
+)
+async def test_invalid_aws_credentials_are_refused_without_echo(
+    body: dict[str, Any],
+    field: str,
+    world: World,
+    seed_sessions: Sessions,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    before = (await client.get(SOURCES)).json()
+    response = await _create_aws(client, **body)
+    assert response.status_code == 422, response.text
+    assert response.json() == {"error": "invalid_request", "fields": [field]}
+    assert SECRET_ACCESS_KEY not in response.text + caplog.text
+    assert "evil.example" not in response.text
+    assert (await client.get(SOURCES)).json() == before
+    assert await _org_journal(seed_sessions, world) == []
+
+
+async def test_aws_keys_are_replaced_and_the_masked_key_follows(
+    world: World,
+    seed_sessions: Sessions,
+    cipher: CredentialCipher,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    client = world.a.client
+    target = str(world.a.sources[0])  # AWS, en erreur
+    response = await client.put(
+        f"{SOURCES}/{target}/credentials",
+        json={"accessKeyId": NEW_KEY_ID, "secretAccessKey": NEW_SECRET},
+        headers=csrf(client),
+    )
+    assert response.status_code == 200, response.text
+    source = response.json()["source"]
+    assert source["status"] == "syncing"
+    assert "error" not in source
+    assert source["account"] == f"{NEW_KEY_ID[:4]}••••{NEW_KEY_ID[-4:]} · eu-west-3"
+    stored = await _stored_credentials(seed_sessions, target)
+    assert cipher.read_credentials(stored) == {
+        "access_key_id": NEW_KEY_ID,
+        "secret_access_key": NEW_SECRET,
+        "region": "eu-west-3",
+    }
+    journal = await _org_journal(seed_sessions, world)
+    assert [(r.action, r.metadata) for r in journal] == [
+        ("source_credentials_replaced", {"service": "aws", "from": "error"})
+    ]
+    everything = response.text + str(journal) + caplog.text
+    for secret in (NEW_SECRET, NEW_KEY_ID):
+        assert secret not in everything
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"token": FINE_GRAINED_TOKEN}, "body.<inconnu>"),  # un jeton GitHub sur une source AWS
+        ({"accessKeyId": NEW_KEY_ID}, "body.secretAccessKey"),
+        ({"accessKeyId": "x", "secretAccessKey": NEW_SECRET}, "body.accessKeyId"),
+        (
+            {"accessKeyId": NEW_KEY_ID, "secretAccessKey": NEW_SECRET, "region": "us-east-1"},
+            "body.<inconnu>",
+        ),
+    ],
+)
+async def test_an_invalid_aws_replacement_changes_nothing(
+    body: dict[str, Any], field: str, world: World, seed_sessions: Sessions
+) -> None:
+    client = world.a.client
+    target = str(world.a.sources[0])
+    before = await _stored_credentials(seed_sessions, target)
+    response = await client.put(f"{SOURCES}/{target}/credentials", json=body, headers=csrf(client))
+    assert response.status_code == 422, response.text
+    assert field in response.json()["fields"]
+    assert await _stored_credentials(seed_sessions, target) == before
+    assert NEW_SECRET not in response.text
 
 
 async def test_list_shows_the_organization_sources_without_secrets(world: World) -> None:

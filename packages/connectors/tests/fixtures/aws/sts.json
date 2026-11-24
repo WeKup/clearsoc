@@ -1,0 +1,12 @@
+{
+  "user": {
+    "UserId": "AIDAJQABLZS4A3QDU576Q",
+    "Account": "412958307716",
+    "Arn": "arn:aws:iam::412958307716:user/clearsoc-readonly"
+  },
+  "root": {
+    "UserId": "412958307716",
+    "Account": "412958307716",
+    "Arn": "arn:aws:iam::412958307716:root"
+  }
+}

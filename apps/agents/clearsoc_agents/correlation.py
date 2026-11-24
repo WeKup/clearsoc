@@ -43,6 +43,7 @@ ROLE_ACTOR = "actor"
 ROLE_SOURCE = "source"
 ROLE_TARGET = "target"
 ROLE_CREDENTIAL = "credential"
+ROLE_FINDING = "finding"
 
 CORRELATING_KINDS = frozenset({EntityKind.IP, EntityKind.RESOURCE, EntityKind.CREDENTIAL})
 __all__ = ["FINGERPRINT_PREFIX", "credential_fingerprint"]

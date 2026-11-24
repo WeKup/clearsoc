@@ -1,0 +1,45 @@
+[
+  {
+    "EventId": "9c8b7a6f-5e4d-4c3b-a291-807f6e5d4c3b",
+    "EventName": "CreateUser",
+    "ReadOnly": "false",
+    "EventTime": "2026-11-21T02:57:12Z",
+    "EventSource": "iam.amazonaws.com",
+    "Username": "deploy-bot",
+    "Resources": [
+      {
+        "ResourceType": "AWS::IAM::User",
+        "ResourceName": "backdoor-admin"
+      }
+    ],
+    "CloudTrailEvent": "{\"eventVersion\": \"1.09\", \"userIdentity\": {\"type\": \"IAMUser\", \"principalId\": \"AIDAJQABLZS4A3QDU576Q\", \"arn\": \"arn:aws:iam::412958307716:user/deploy-bot\", \"accountId\": \"412958307716\", \"accessKeyId\": \"AKIAIOSFODNN7EXAMPLE\", \"userName\": \"deploy-bot\"}, \"eventTime\": \"2026-11-21T02:57:12Z\", \"eventSource\": \"iam.amazonaws.com\", \"eventName\": \"CreateUser\", \"awsRegion\": \"us-east-1\", \"sourceIPAddress\": \"198.51.100.23\", \"userAgent\": \"aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0\", \"requestParameters\": {\"userName\": \"backdoor-admin\"}, \"responseElements\": {\"user\": {\"userName\": \"backdoor-admin\"}}, \"requestID\": \"c0ffee00-1234-4cde-9abc-0123456789ab\", \"eventID\": \"9c8b7a6f-5e4d-4c3b-a291-807f6e5d4c3b\", \"readOnly\": false, \"eventType\": \"AwsApiCall\", \"managementEvent\": true, \"recipientAccountId\": \"412958307716\"}",
+    "AccessKeyId": "AKIAIOSFODNN7EXAMPLE"
+  },
+  {
+    "EventId": "2b3c4d5e-6f70-4812-9a3b-4c5d6e7f8091",
+    "EventName": "CreateAccessKey",
+    "ReadOnly": "false",
+    "EventTime": "2026-11-21T02:57:40Z",
+    "EventSource": "iam.amazonaws.com",
+    "Username": "deploy-bot",
+    "Resources": [
+      {
+        "ResourceType": "AWS::IAM::User",
+        "ResourceName": "backdoor-admin"
+      }
+    ],
+    "CloudTrailEvent": "{\"eventVersion\": \"1.09\", \"userIdentity\": {\"type\": \"IAMUser\", \"principalId\": \"AIDAJQABLZS4A3QDU576Q\", \"arn\": \"arn:aws:iam::412958307716:user/deploy-bot\", \"accountId\": \"412958307716\", \"accessKeyId\": \"AKIAIOSFODNN7EXAMPLE\", \"userName\": \"deploy-bot\"}, \"eventTime\": \"2026-11-21T02:57:40Z\", \"eventSource\": \"iam.amazonaws.com\", \"eventName\": \"CreateAccessKey\", \"awsRegion\": \"us-east-1\", \"sourceIPAddress\": \"198.51.100.23\", \"userAgent\": \"aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0\", \"requestParameters\": null, \"responseElements\": null, \"requestID\": \"c0ffee00-1234-4cde-9abc-0123456789ab\", \"eventID\": \"2b3c4d5e-6f70-4812-9a3b-4c5d6e7f8091\", \"readOnly\": false, \"eventType\": \"AwsApiCall\", \"managementEvent\": true, \"recipientAccountId\": \"412958307716\"}",
+    "AccessKeyId": "AKIAIOSFODNN7EXAMPLE"
+  },
+  {
+    "EventId": "7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5e",
+    "EventName": "GetUser",
+    "ReadOnly": "true",
+    "EventTime": "2026-11-21T02:56:58Z",
+    "EventSource": "iam.amazonaws.com",
+    "Username": "deploy-bot",
+    "Resources": [],
+    "CloudTrailEvent": "{\"eventVersion\": \"1.09\", \"userIdentity\": {\"type\": \"IAMUser\", \"principalId\": \"AIDAJQABLZS4A3QDU576Q\", \"arn\": \"arn:aws:iam::412958307716:user/deploy-bot\", \"accountId\": \"412958307716\", \"accessKeyId\": \"AKIAIOSFODNN7EXAMPLE\", \"userName\": \"deploy-bot\"}, \"eventTime\": \"2026-11-21T02:56:58Z\", \"eventSource\": \"iam.amazonaws.com\", \"eventName\": \"GetUser\", \"awsRegion\": \"us-east-1\", \"sourceIPAddress\": \"198.51.100.23\", \"userAgent\": \"aws-cli/2.15.30 Python/3.11.8 Linux/6.5.0\", \"requestParameters\": null, \"responseElements\": null, \"requestID\": \"c0ffee00-1234-4cde-9abc-0123456789ab\", \"eventID\": \"7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5e\", \"readOnly\": true, \"eventType\": \"AwsApiCall\", \"managementEvent\": true, \"recipientAccountId\": \"412958307716\"}",
+    "AccessKeyId": "AKIAIOSFODNN7EXAMPLE"
+  }
+]

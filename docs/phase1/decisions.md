@@ -1061,3 +1061,244 @@ d'amélioration) ») ; les mentions de l'étape 3.8 sont retirées des commentai
 protection SSRF : aucune variable d'environnement (`HTTPS_PROXY`, `SSL_CERT_FILE`…) ne peut
 détourner les appels du connecteur vers un autre hôte ou un autre certificat. Un client qui
 impose un proxy sortant ne pourra pas utiliser le connecteur tel quel.
+
+
+## Étape 3.2 — Connecteur AWS (2026-11-21)
+
+### Vérification préalable (depuis la 3.1)
+
+- **Le rôle `clearsoc_api` ne lit toujours pas le sel des empreintes.** Nouveaux tests dans
+  `packages/db/tests/test_roles.py` : sous sa propre organisation, `SELECT entity_salt`,
+  `SELECT *` et `UPDATE … entity_salt` sur `organizations` sont refusés (`permission denied`) ;
+  le rôle des agents lit le sel de **sa** seule organisation (RLS). Ces deux tests passaient dès
+  leur écriture : ils vérifient l'existant (droits de 0008), rien n'a été changé pour eux.
+
+### Tests écrits avant le code
+
+Fixtures, tests et un squelette `aws.py` vide (tout lève `NotImplementedError`), liste de
+régions vide, sans politique IAM : **87 échecs et 6 erreurs**, plus `test_aws_api.py` entier
+impossible à collecter (sa politique IAM n'existait pas). Les tests qui passaient déjà : ceux de
+l'existant (rôles, routes GitHub et webhook). Avec le code : tous verts.
+
+Deux défauts trouvés par ces tests pendant l'implémentation :
+- **reprise cachée de botocore** : `retries={"max_attempts": 1}` donne en réalité 2 tentatives
+  (botocore compte les reprises). Corrigé en `total_max_attempts: 1` : les reprises sont
+  celles du socle, et elles seules ;
+- **botocore journalise l'identifiant de clé complet** en DEBUG (en-tête `Authorization` de
+  chaque requête signée ; jamais le secret, vérifié sur une vraie requête signée interceptée
+  avant l'envoi). Le connecteur fixe les loggers `botocore`, `boto3`, `urllib3`, `s3transfer`
+  au niveau WARNING, même racine en DEBUG (testé).
+
+### Ce que lit le connecteur (`clearsoc_connectors/aws.py`)
+
+| Flux | Appels | Refus |
+|---|---|---|
+| Identité | STS `GetCallerIdentity` (aucune permission IAM nécessaire) | clé invalide ou révoquée → `CREDENTIALS_REJECTED` ; **clé root** (ARN en `:root`) → `ROOT_KEY_REFUSED`, rien n'est lu ; région non activée → `REGION_NOT_ENABLED` |
+| GuardDuty (socle) | `ListDetectors`, `ListFindings` (non archivés, `updatedAt` ≥ `since`, tri décroissant), `GetFindings` | **aucun détecteur** → fonctionnalité indisponible `GUARDDUTY_DISABLED` (« GuardDuty n'est pas activé dans cette région… »), source en ligne, CloudTrail continue ; accès refusé → erreur `GUARDDUTY_FORBIDDEN` (permissions à ajouter) |
+| CloudTrail (complément) | `LookupEvents`, `ReadOnly=false`, fenêtre `[since, until]` figée d'une page à l'autre | accès refusé → fonctionnalité indisponible `CLOUDTRAIL_FORBIDDEN`, GuardDuty continue |
+
+- Curseur `{"feed", "detector", "token", "until", "pages"}`, validé à la relecture (détecteur en
+  32 hexadécimaux, jeton imprimable de 4 096 caractères au plus, date avec fuseau) ; un curseur
+  abîmé fait repartir du contrôle d'identité.
+- **Limite de débit** : 1 appel par seconde côté client, sous celle de CloudTrail LookupEvents
+  (2 par seconde par compte et par région). Limitation d'AWS (`ThrottlingException`…) →
+  `TransientError(retry_after=2 s)`, reprise avec backoff par le socle. 20 pages de 50 par flux et
+  par synchronisation.
+- Délais : 5 s connexion, 20 s lecture ; une seule tentative par appel botocore.
+
+### Credentials et sécurité
+
+- `{"v":1,"read":{"access_key_id","secret_access_key","region"}}`, chiffré (MultiFernet) par
+  `insert_aws_source` dans la transaction de l'API qui écrit `source_created`. Clé longue durée
+  d'utilisateur IAM seulement (`AKIA` + 16) : `ASIA` (temporaire, jeton de session) refusée en
+  Phase 1. Secret : 40 caractères `[A-Za-z0-9/+]`, ni espace ni retour à la ligne.
+- **Le secret n'est jamais renvoyé, journalisé ni présent dans une erreur** : `SecretStr` à
+  l'API, `repr` masqué (`AwsCredentials`, `ConnectorContext`), messages constants (jamais le
+  texte d'une erreur d'AWS, qui cite des ARN et des politiques), 422 qui nomme le champ sans la
+  valeur. Testé par capture DEBUG de tous les loggers, botocore et boto3 compris, à l'API, dans
+  le connecteur et dans le poller, et en base (seul le chiffré).
+- **L'identifiant de clé n'est affiché que masqué** : `sources.account` =
+  `AKIA••••0001 · eu-west-3`. Il suit la clé lors d'un remplacement (migration **0012** :
+  `GRANT UPDATE (account) ON sources TO clearsoc_api`, figé dans `test_roles.py`).
+- **Pas de SSRF par l'endpoint** : l'utilisateur choisit une région dans `AWS_REGIONS`
+  (`clearsoc_shared/regions.py`, partition commerciale `aws` ; ni Chine ni GovCloud), jamais une
+  URL. `Config(ignore_configured_endpoint_urls=True, use_fips_endpoint=False,
+  use_dualstack_endpoint=False)` : `AWS_ENDPOINT_URL*` et le fichier de configuration sont
+  ignorés (testé avec ces variables posées). À la connexion, chaque client doit viser
+  exactement `https://{service}.{region}.amazonaws.com`, sinon `ENDPOINT_REFUSED` (testé).
+- **SDK officiel uniquement** (boto3 1.44, en dépendance de `clearsoc-connectors`). Aucun stub de
+  types ajouté : boto3 et botocore sont typés `Any` (surcharge mypy dans `pyproject.toml`).
+- **Politique IAM minimale** : `docs/aws-iam-policy.json` (4 actions en lecture,
+  `Resource: "*"` car `ListDetectors` et `LookupEvents` ne se restreignent pas à une ressource).
+  Un test vérifie qu'elle couvre **exactement** les appels que fait le connecteur (synchronisation
+  complète et `validate_permissions`), et que chaque action est une lecture.
+- **`validate_permissions`** : identité (root refusé), puis un appel de chaque sorte sur un
+  élément. **Risque R-3, dit dans le rapport** : les droits en trop d'une clé IAM ne sont pas
+  lisibles sans `iam:SimulatePrincipalPolicy`, que ClearSOC ne demande pas.
+
+### Mapping OCSF
+
+| `event_type` | Classe | Sévérité | Triage |
+|---|---|---|---|
+| `aws.guardduty_finding.created` / `.updated` (selon `Service.Count`) | Detection Finding 2004, Create / Update | échelle GuardDuty : < 4 faible (2), < 7 moyenne (3), < 9 élevée (4), sinon critique (5) ; valeur inutilisable → 0, jamais inventée | R-SOURCE-HIGH dès 7 (critique) |
+| `aws.cloudtrail_event.console_login` | Authentication 3002, Logon, `status_id` 1 / 2 | 1 | compté par le brute force |
+| `aws.cloudtrail_event.api_call` / `.api_call_failed` | API Activity 6003, activité tirée du verbe (Create, Delete…), `status_id` 2 si `errorCode` | 1 | info (corrèle par la clé) |
+
+- Titres en français : 12 types GuardDuty connus (« Lecture anormale d'objets S3 », « Bucket S3
+  ouvert aux accès anonymes »…), sinon d'après le but (`Backdoor` → « Porte dérobée »), suivis du
+  type entre parenthèses. Le `Title` et la `Description` (anglais) de GuardDuty ne sont jamais
+  repris (testé). Types ClearSOC : `Exfiltration:*` → `exfiltration` ; `Recon:*`, `Discovery:*` →
+  `recon` ; trois types `Policy:S3/*` d'ouverture → `public-exposure` ; `*DenialOfService*` →
+  `ddos`.
+- Ressource : bucket (`s3-bucket`, ARN), instance (`ec2-instance`), utilisateur IAM (`iam-user`) ;
+  `Resources[0]` pour CloudTrail. Adresse d'origine validée (`sourceIPAddress` vaut parfois un
+  nom de service AWS : ignoré), pays ISO et coordonnées ; le nom du pays en anglais n'est pas
+  repris (3.3).
+- Agrégat GuardDuty : `count`, `start_time`, `end_time` (`EventFirstSeen`, `EventLastSeen`).
+  `original_event_id` = `guardduty:{id}:{count}`, `cloudtrail:{EventId}`.
+- Conservé du brut : la liste blanche des champs utilisés. Ni `requestParameters` ni
+  `errorMessage` de CloudTrail (ils citent des valeurs), ni le `Title` de GuardDuty, ni aucun
+  `AccessKeyId`.
+
+### Corrélation
+
+- L'identifiant de clé complet (`Resource.AccessKeyDetails.AccessKeyId` de GuardDuty,
+  `userIdentity.accessKeyId` ou `AccessKeyId` de CloudTrail) passe par **la même fonction** que
+  la 3.1, `protect_credential`, AVANT tout masquage : `actor.credential_uid` masqué,
+  `actor.credential_fingerprint` salé par organisation. Sel transmis par `load_connector`.
+- Testé : deux clés au même masque (`AKIAIOSFODNN7EXAMPLE` et `AKIAI44QH8DHBEXAMPLE`) ont deux
+  empreintes ; GuardDuty et CloudTrail donnent la même empreinte pour la même clé ; **de bout en
+  bout** (`test_credential_correlation.py`) : la clé exposée vue par GitHub (vrai chemin 3.1) puis
+  utilisée dans CloudTrail (`CreateUser`, vrai chemin 3.2) donne **un seul incident critique** à
+  deux alertes, et la clé complète n'est nulle part dans `raw_events`.
+
+### Ce qu'AWS fournit, et ce qu'il ne fournit pas
+
+- **CloudTrail LookupEvents** ne renvoie que les **événements de gestion** des **90 derniers
+  jours**, dans la **région interrogée**. Il ne voit **pas** les événements de données, donc
+  **aucune lecture d'objet S3** (`GetObject`).
+- **La détection d'une lecture massive S3 repose sur GuardDuty** (protection S3 activée :
+  `Exfiltration:S3/AnomalousBehavior`, `Exfiltration:S3/MaliciousIPCaller`), jamais sur
+  CloudTrail. Le scénario `mass-download` est cohérent : ses deux événements sont des findings
+  GuardDuty (`UnauthorizedAccess:IAMUser/MaliciousIPCaller.Custom`, puis
+  `Exfiltration:S3/AnomalousBehavior` avec `count = 214` et sa fenêtre), aucun n'est un événement
+  CloudTrail.
+- Le connecteur ne lit dans CloudTrail que les événements **en écriture** (`ReadOnly=false`) :
+  le volume reste raisonnable, et ce sont eux qui portent les changements (création d'un
+  utilisateur, d'une clé, suppression d'un trail) et les connexions à la console. Une clé volée
+  qui ne fait **que lire** n'apparaît pas dans ce flux : seul GuardDuty peut la signaler.
+
+### API
+
+- `POST /sources` `{service: "aws", name, accessKeyId, secretAccessKey, region}` → 201 `{source}`
+  (`syncing`, `account` masqué, `region`). L'API n'appelle pas AWS.
+- `PUT /sources/{id}/credentials` accepte maintenant **GitHub** (`{token}`) et **AWS**
+  (`{accessKeyId, secretAccessKey}`, la région ne change pas). Le corps est validé APRÈS la
+  recherche de la source, avec le schéma de son service (`_validated`, erreurs au format de
+  l'API ; un champ d'un autre service est un champ inconnu). Webhook : 404 identique.
+- Couvert pour AWS par l'IDOR (nouvelles `VARIANTS` de `test_idor.py`, même contrôle que
+  `ITEM_CASES`), le contrat (`test_aws_credentials_replacement_matches_the_front_types`) et le
+  journal dans la transaction (`replace_aws_credentials`).
+
+### Tests
+
+- `test_aws_normalize.py` : un test par type (champs OCSF exacts), contrat OCSF et classification
+  par les vraies règles sur chaque événement, empreinte avant masquage, valeurs hostiles,
+  éléments malformés, détail CloudTrail illisible (repli sur l'en-tête de l'événement).
+- `test_aws_properties.py` (Hypothesis) : réponses mutées (y compris le détail JSON de CloudTrail)
+  et valeurs quelconques → refus ou événement relu à l'identique, sans clé ni secret planté.
+- `test_aws_api.py` : registre, politique IAM, credentials, endpoints officiels malgré
+  l'environnement, configuration des clients, identité et root, GuardDuty désactivé, accès
+  refusés, région non activée, paramètres envoyés vérifiés contre le **modèle officiel** des
+  services (`botocore.stub.Stubber`), pagination (jetons, fenêtre fixe, borne, jeton hostile),
+  curseur abîmé, limitation de débit, erreurs réseau et serveur, réponses malformées, secret
+  absent des logs (vraie requête signée, botocore en DEBUG).
+- `test_aws_sync.py` (Docker) : vrai poller, `ingest()`, chiffrement, compte masqué, empreintes
+  avec le sel de l'organisation, aucune clé ni secret ni sel en base, sur le flux ou dans les logs,
+  GuardDuty désactivé → `online` + notice, clé root ou révoquée → `error`.
+- `test_aws_live.py` (`-m live_aws`, désélectionné) : vraies API, variables `AWS_TEST_*` dédiées.
+- Faux clients (`aws_support.FakeAws`) pour les réponses malformées, que le `Stubber` refuserait.
+- **Suite complète** (après les corrections ci-dessous) : 1 891 tests verts, 4 xfail (rappel RFC 5737), 4 désélectionnés (`live_*`). ruff, mypy strict, gitleaks (aucune fuite) et pip-audit (aucune vulnérabilité connue) passent.
+
+### Refactorisation
+
+- `clearsoc_connectors/sanitize.py` : les outils de nettoyage de GitHub (textes, `trim` avec
+  listes, valeurs typées, JSON strict, `finish_event`) sont partagés par les deux connecteurs.
+  Aucun comportement de GitHub ne change (ses tests passent sans modification).
+
+### Limites restantes après 3.2
+
+- ~~Événements globaux invisibles hors us-east-1~~ : levée, lecture us-east-1 automatique
+  (corrections ci-dessous).
+- **Une région par source**, comme GuardDuty (un détecteur par région).
+- ~~Proxy de l'environnement suivi par botocore~~ : levée, `proxies={}` et `verify=True`
+  (corrections ci-dessous).
+- **Clés d'accès longue durée** en Phase 1 (démo locale) ; le rôle inter-comptes est au backlog.
+- **Un finding GuardDuty mis à jour** (compteur qui augmente) est réémis : une alerte de plus,
+  rattachée au même incident, **sans nouvelle notification** si la sévérité ne change pas
+  (corrections ci-dessous).
+- **Loggers de botocore à WARNING** pour tout le processus des agents : un réglage de journal qui
+  les remettrait en DEBUG ferait réapparaître l'identifiant de clé complet dans les logs.
+- **Droits en trop d'une clé IAM** non détectables (R-3).
+
+### 3.2 — Corrections de Maxime avant le commit (2026-11-24)
+
+**Tests d'abord.** Tests écrits puis lancés avant le code : **10 échecs, 4 fichiers non
+collectables** (noms nouveaux absents : lecture globale, `finding.uid`, notifications). Avec le
+code : tous verts.
+
+**1. Événements de services globaux, lus en us-east-1 par la même source.**
+- Aucune seconde source à créer : une source hors us-east-1 interroge aussi CloudTrail en
+  **us-east-1**, automatiquement (client `cloudtrail-global`, endpoint
+  `https://cloudtrail.us-east-1.amazonaws.com` vérifié comme les autres).
+- **Seulement les services globaux** de la documentation CloudTrail (« Global service events ») :
+  IAM, STS (endpoint global), CloudFront ; plus `signin.amazonaws.com`, car les connexions à la
+  console par l'endpoint global y sont enregistrées (« AWS Management Console sign-in events »).
+  Une lecture `LookupEvents` par service (`EventSource` : LookupEvents n'accepte qu'un attribut
+  de filtre), donc jamais tout l'historique de us-east-1 ; les lectures (`ReadOnly = "true"`) sont
+  écartées par le connecteur, comme le fait le filtre `ReadOnly=false` de la lecture régionale.
+- **Source déjà en us-east-1** : pas de client ni de lecture globale ; sa lecture régionale
+  couvre ces événements (testé : un seul appel `LookupEvents`).
+- **Même politique IAM** (`cloudtrail:LookupEvents`, `Resource: "*"`, valable dans toutes les
+  régions) ; testé. Accès refusé en us-east-1 seulement (politique limitée à une région) :
+  fonctionnalité indisponible `GLOBAL_EVENTS_FORBIDDEN`, le reste de la source continue.
+- **Pas de doublons** : un événement renvoyé par les deux lectures garde le même
+  `original_event_id` (`cloudtrail:{EventId}`) ; testé de bout en bout (deux événements bruts,
+  une seule alerte, déduplication D-3 du Triage).
+- Pagination par service (curseur `index`), fenêtre `[since, until]` figée, 20 pages par service.
+- **Fixtures corrigées pour être réalistes** : la lecture régionale (eu-west-3) porte
+  `AuthorizeSecurityGroupIngress`, deux `ConsoleLogin` et `DeleteTrail` ; `CreateUser`,
+  `CreateAccessKey` et une lecture `GetUser` (écartée) sont dans la lecture us-east-1.
+- **Test de bout en bout corrigé** : la clé exposée vue par GitHub, puis le `CreateUser` obtenu
+  par le vrai connecteur d'une source **eu-west-3**, via sa lecture **us-east-1** (vérifié sur
+  l'appel), donnent un seul incident critique. Un test avec le vrai poller vérifie qu'une source
+  eu-west-3 voit bien ce `CreateUser` par ce chemin.
+- **Limite** : d'après la même documentation, certaines connexions à la console (compte root,
+  endpoint global avec cookie d'alias) sont enregistrées en us-east-2, us-west-2, eu-north-1 ou
+  ap-southeast-2. Elles ne sont vues que si c'est la région de la source.
+
+**2. Proxy neutralisé pour botocore, comme pour GitHub.** `Config(proxies={})` : botocore
+n'interroge plus `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (vérifié : avec la configuration par
+défaut, il les suivait) ; `verify=True` à la création des clients écarte aussi `AWS_CA_BUNDLE`.
+Testé avec ces variables posées, sur les vrais clients. **Le support explicite d'un proxy
+d'entreprise sera un réglage dédié, plus tard, identique pour tous les connecteurs** (GitHub et
+AWS), jamais une variable d'environnement lue implicitement.
+
+**3. Finding réémis : rattaché, sans nouvelle notification si la sévérité ne change pas.**
+- Nouveau champ OCSF générique `finding.uid` (identité du finding chez la source, stable d'une
+  mise à jour à l'autre) ; GuardDuty le remplit avec l'identifiant du finding. Aucun agent ne sait
+  que la source est GuardDuty (règle d'or).
+- L'Analyst enregistre une entité `finding` (`source:uid`, **non corrélante** ; migration 0012
+  étend la contrainte des types d'entité). Au rattachement, si le même finding est déjà dans
+  l'incident et que la sévérité de l'incident ne monte pas, **aucune notification**
+  (`incident.updated`) n'est envoyée ; l'alerte est bien rattachée et comptée.
+- Testé : un finding dont le compteur passe de 3 à 12 puis à 50 donne **une seule
+  notification** au total (`incident.created`) et trois alertes ; s'il fait monter l'incident de
+  « attention » à « critique », une notification `incident.updated` repart ; un **autre** finding
+  rattaché au même incident notifie toujours.
+- **Limite** : une réémission au-delà de la fenêtre de corrélation (15 min) et sans autre
+  entité commune ouvre un nouvel incident, donc une notification.
+
+**4. Droits en trop d'une clé IAM** : limite acceptée par Maxime. Ils ne sont pas détectables
+sans la permission supplémentaire `iam:SimulatePrincipalPolicy`, que ClearSOC ne demande pas ;
+`validate_permissions` le dit dans son message.

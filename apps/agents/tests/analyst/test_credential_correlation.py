@@ -383,3 +383,44 @@ async def test_application_role_cannot_change_the_salt(
     with pytest.raises(Exception, match="permission denied"):
         async with tenant_session(agent_sessions, source.organization_id) as session:
             await session.execute(text("UPDATE organizations SET entity_salt = 'x'"))
+
+
+async def test_a_key_exposed_on_github_then_used_in_cloudtrail_gives_one_critical_incident(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
+) -> None:
+    """Les deux vrais chemins des connecteurs, avec le sel de l'organisation : l'alerte secret
+    scanning de GitHub (3.1), puis le `CreateUser` fait avec la même clé. IAM est un service
+    global : l'événement est lu par la source AWS eu-west-3 en us-east-1 (3.2)."""
+    from aws_support import memory_connector, standard_aws
+    from github_support import walk
+
+    repo = await create_org_with_source(seed_sessions, service="github")
+    cloud = await add_source(seed_sessions, repo.organization_id, service="aws", name="prod")
+    salt = await _salt(agent_sessions, repo.organization_id)
+    alert = fixture("secret_scanning_open.json")[0]
+    alert["created_at"] = T0.isoformat()
+    from_github = normalize_record(raw_record(Feed.SECRET_SCANNING, alert, salt=salt))
+
+    fake = standard_aws()  # source eu-west-3
+    connector = memory_connector(fake, salt=salt)
+    await connector.connect()
+    pages = await walk(connector, since=T0 - 60 * minute, backfill=False)
+    [create_user] = [
+        r for p in pages for r in p.records if r.payload.get("EventName") == "CreateUser"
+    ]
+    assert create_user.payload["detail"]["awsRegion"] == "us-east-1"
+    assert fake.kwargs("lookup_events", "cloudtrail@us-east-1")
+    from_cloudtrail = connector.normalize(create_user).model_copy(update={"time": T0 + 9 * minute})
+
+    await _analyze(
+        triage, analyst, agent_sessions, redis, [(repo, from_github), (cloud, from_cloudtrail)]
+    )
+    [incident] = await incidents_of(agent_sessions, repo.organization_id)
+    assert (incident.alert_count, incident.severity) == (2, "critical")
+    raw = await rows_of(agent_sessions, repo.organization_id, RawEvent)
+    for row in raw:
+        assert KEY not in str(row.payload) + str(row.normalized)

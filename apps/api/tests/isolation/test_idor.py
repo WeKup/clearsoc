@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api_support import ClientFactory
 from auth_support import NOT_FOUND, PREFIX, csrf
+from aws_support import ACCESS_KEY_ID, SECRET_ACCESS_KEY
 from github_support import FINE_GRAINED_TOKEN
 from world import Tenant, World, build_world, snapshot
 
@@ -172,11 +173,39 @@ def _comparable(response: httpx.Response) -> tuple[int, bytes, list[tuple[str, s
     return response.status_code, response.content, headers
 
 
+# Même route, autre forme de ressource : chaque variante passe le même contrôle que ITEM_CASES.
+VARIANTS: dict[str, tuple[str, str, ItemCase]] = {
+    # Remplacement des credentials d'une source AWS (3.2) : index 0, l'AWS de chaque monde.
+    "aws_credentials": (
+        "PUT",
+        "/sources/{id}/credentials",
+        ItemCase(
+            "source",
+            body={"accessKeyId": ACCESS_KEY_ID, "secretAccessKey": SECRET_ACCESS_KEY},
+            own_index=0,
+        ),
+    ),
+}
+
+
 @pytest.mark.parametrize(("method", "template"), sorted(ITEM_CASES))
 async def test_other_organization_id_gives_a_uniform_404(
     method: str, template: str, world: World, seed_sessions: Sessions
 ) -> None:
-    case = ITEM_CASES[(method, template)]
+    await _uniform_404(method, template, ITEM_CASES[(method, template)], world, seed_sessions)
+
+
+@pytest.mark.parametrize("variant", sorted(VARIANTS))
+async def test_variants_give_the_same_uniform_404(
+    variant: str, world: World, seed_sessions: Sessions
+) -> None:
+    method, template, case = VARIANTS[variant]
+    await _uniform_404(method, template, case, world, seed_sessions)
+
+
+async def _uniform_404(
+    method: str, template: str, case: ItemCase, world: World, seed_sessions: Sessions
+) -> None:
     client = world.a.client
     before = await snapshot(seed_sessions, world.b.org_id)
 

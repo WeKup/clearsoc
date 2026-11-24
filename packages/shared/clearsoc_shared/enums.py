@@ -76,6 +76,9 @@ class EntityKind(StrEnum):
     RESOURCE = "resource"
     # Identité d'une clé ou d'un jeton, stockée en empreinte salée, jamais en clair (0007).
     CREDENTIAL = "credential"
+    # Finding de la source (`source:finding.uid`, 0012) : reconnaît une réémission du même
+    # finding. Ne sert pas à corréler.
+    FINDING = "finding"
 
 
 class ActorType(StrEnum):

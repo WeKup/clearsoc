@@ -54,7 +54,7 @@ select = [
 [tool.ruff.lint.isort]
 known-first-party = [
   "clearsoc_shared", "clearsoc_db", "clearsoc_queue", "clearsoc_connectors",
-  "clearsoc_api", "clearsoc_agents", "scripts", "infra_types", "db_factories", "queue_support", "connectors_support", "github_support", "api_support", "auth_support", "world",
+  "clearsoc_api", "clearsoc_agents", "scripts", "infra_types", "db_factories", "queue_support", "connectors_support", "github_support", "aws_support", "api_support", "auth_support", "world",
   "agents_support", "templates_support",
 ]
 
@@ -87,6 +87,11 @@ packages = [
 ]
 # Scripts Alembic : noms de fichiers non importables (0001_schema.py), exécutés par Alembic.
 exclude = ["/migrations/"]
+
+# boto3 et botocore ne publient pas de types : leurs objets sont `Any` (aucun stub ajouté).
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore", "botocore.*"]
+ignore_missing_imports = true
 
 # ---------------------------------------------------------------------------
 # Tests

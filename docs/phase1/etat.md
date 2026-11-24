@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-21, étape 3.1 terminée (connecteur GitHub). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-21, étape 3.2 terminée (connecteur AWS). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -10,7 +10,9 @@ Faite aussi : **2.8** API (A rôles et auth, B endpoints et contrat, C journal a
 
 Faite aussi : **3.1** connecteur GitHub (Dependabot, secret scanning, journal d'audit), création d'une source GitHub par l'API et remplacement de son jeton (`PUT /sources/{id}/credentials`), `ApiSource.notice`, corrélation par empreinte salée calculée avant le masquage, `incidents.cve` (migration 0011). Suite : 1 684 tests verts, 4 xfail, 3 désélectionnés (`live_*`). Commité en un seul commit (3.1).
 
-Reste : 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+Faite aussi : **3.2** connecteur AWS (GuardDuty, CloudTrail en écriture), création d'une source AWS par l'API, remplacement de ses clés par `PUT /sources/{id}/credentials`, migration 0012 (`account` masqué, entité `finding`), lecture des événements globaux en us-east-1, notifications des findings réémis. Suite : 1 891 tests verts, 4 xfail, 4 désélectionnés (`live_*`). Commité en un seul commit (3.2).
+
+Reste : 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3.7 e2e. **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
 
 ## Décisions qui comptent pour la suite
 
@@ -51,7 +53,17 @@ Reste : 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3
   - alerte fermée = info (pas de CVSS, pas de `secret-exposed`) ; dépôt rendu public = `public-exposure` ;
   - tests HTTP par `httpx.MockTransport` (`github_support.FakeGithub`) ; `-m live_github` avec `GITHUB_TOKEN` et `GITHUB_ORG`.
 - **Corrélation sur une credential (3.1, corrigé)** : `clearsoc_shared.fingerprint.protect_credential(valeur_complète, entity_salt)` AVANT tout masquage → `credential_uid` masqué (affichage) + `credential_fingerprint` (HMAC salé, seule clé de corrélation de l'Analyst). Un masque seul ne corrèle jamais. Le sel arrive dans `ConnectorContext.entity_salt` (lu par `load_connector`, rôle des agents).
-- **3.2 AWS, conditions venues de 3.1** :
+- **3.2 AWS, fait** (détails : decisions.md, « Étape 3.2 ») :
+  - `clearsoc_connectors/aws.py` : STS `GetCallerIdentity` (clé root refusée), puis GuardDuty (socle ; sans détecteur : notice `GUARDDUTY_DISABLED`, source en ligne) et CloudTrail `LookupEvents` `ReadOnly=false` (accès refusé : notice) ;
+  - région en liste blanche (`clearsoc_shared.regions.AWS_REGIONS`), endpoints officiels vérifiés, aucun endpoint de l'environnement ; `total_max_attempts: 1` ; loggers botocore à WARNING ;
+  - politique IAM minimale : `docs/aws-iam-policy.json` (testée contre les appels réels du connecteur) ;
+  - corrélation : `protect_credential(accessKeyId, entity_salt)`, même empreinte que GitHub pour la même clé ;
+  - **la lecture massive S3 vient de GuardDuty (protection S3), jamais de CloudTrail** ;
+  - **événements de services globaux** (IAM, STS global, CloudFront, connexions console par l'endpoint global) : la même source les lit en **us-east-1** (une lecture par `EventSource`, écritures seulement), sauf si elle y est déjà ; doublons absorbés par la déduplication (même `original_event_id`) ;
+  - ni proxy ni `AWS_CA_BUNDLE` de l'environnement (`proxies={}`, `verify=True`) ; un proxy d'entreprise sera un réglage explicite commun à tous les connecteurs ;
+  - **`finding.uid`** (OCSF) + entité `finding` non corrélante : la réémission d'un même finding est rattachée sans nouvelle notification si la sévérité de l'incident ne monte pas ;
+  - outils communs des connecteurs : `clearsoc_connectors/sanitize.py`.
+- **3.2 AWS, conditions venues de 3.1 (faites)** :
   - **`protect_credential(accessKeyId, self.context.entity_salt)`** pour `actor.credential_uid` / `actor.credential_fingerprint` : même empreinte que GitHub pour la même clé ;
   - fonctionnalité facultative absente (GuardDuty non activé dans une région…) : `report_feature`, pas une erreur de source ;
   - réduire les réponses aux champs utilisés avant `ingest()` (bornes du payload brut) ;
@@ -69,7 +81,8 @@ Reste : 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3
 - **3.5 front, conditions venues de 3.1** :
   - afficher `notice` sur une source `online` (sans état d'erreur), en texte secondaire ;
   - formulaire GitHub : organisation + jeton à granularité fine en lecture seule, avec la liste des permissions de `GET /connectors` ; le jeton n'est jamais réaffiché ;
-  - remplacer le jeton : `PUT /sources/{id}/credentials` `{token}` → `{source}` (`syncing`), le jeton n'est jamais réaffiché ;
+  - remplacer les credentials : `PUT /sources/{id}/credentials`, `{token}` (GitHub) ou `{accessKeyId, secretAccessKey}` (AWS) → `{source}` (`syncing`), rien n'est jamais réaffiché ;
+  - formulaire AWS : identifiant de clé, secret, région (liste fermée), lien vers la politique IAM minimale ; jamais de champ d'URL ;
   - lien proxy : `trust_env=False` (proxy d'entreprise ignoré) est une limite assumée, à dire dans l'aide du formulaire.
 
 ## Pièges connus
@@ -94,4 +107,5 @@ Reste : 3.2 AWS · 3.3 géoloc · 3.4 simulateur · 3.5 front · 3.6 Docker · 3
 - `uv` doit être dans le PATH pour le hook mypy de pre-commit.
 - **Jetons de test GitHub** : toujours assemblés à l'exécution (`github_support.FINE_GRAINED_TOKEN`), sinon gitleaks les signale dans le code.
 - **Heredoc dans l'outil Bash** : un texte français contenant `'` peut casser un heredoc ; écrire les fichiers avec l'outil d'écriture.
+- **botocore** : `max_attempts` compte les reprises (2 tentatives pour 1) ; écrire `total_max_attempts`. En DEBUG, botocore journalise l'en-tête `Authorization` (identifiant de clé complet).
 - **Erreurs 422 d'une union discriminée** : le champ est nommé `body.<service>.<champ>` (`body.github.token`), et un champ inconnu `body.github.<inconnu>` (la clé reçue n'est pas recopiée).

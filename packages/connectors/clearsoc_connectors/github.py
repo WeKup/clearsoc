@@ -38,12 +38,10 @@ Sécurité :
   `secret-exposed` : elle reste une information, sans déclencher de règle grave.
 """
 
-import ipaddress
 import json
 import logging
 import math
 import re
-import unicodedata
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -62,16 +60,13 @@ from clearsoc_shared.crypto import CredentialCipher
 from clearsoc_shared.enums import Service, SourceStatus
 from clearsoc_shared.fingerprint import FINGERPRINT_PATTERN, protect_credential
 from clearsoc_shared.ocsf import (
-    MAX_MESSAGE_LENGTH,
-    MAX_NAME_LENGTH,
     FindingType,
     OcsfCategory,
     OcsfClass,
     OcsfEvent,
     OcsfSeverity,
-    parse_ocsf,
 )
-from clearsoc_shared.redact import MASK, scrub_secrets
+from clearsoc_shared.redact import MASK
 
 from .base import (
     BaseConnector,
@@ -84,6 +79,16 @@ from .base import (
     RawRecord,
     TransientError,
 )
+from .sanitize import Spec, strict_json
+from .sanitize import as_int as _int
+from .sanitize import clean as _clean
+from .sanitize import finish_event as _event
+from .sanitize import ip as _ip
+from .sanitize import iso_time as _time
+from .sanitize import mapping as _mapping
+from .sanitize import match as _match
+from .sanitize import text as _text
+from .sanitize import trim as _trim
 
 log = logging.getLogger("clearsoc.connectors.github")
 
@@ -99,7 +104,6 @@ MAX_ITEMS_PER_PAGE = 100  # le maximum de GitHub : au-delà, la réponse est ano
 MAX_PAGES_PER_FEED = 40  # 2 000 alertes par flux et par synchronisation
 DEFAULT_RATE_LIMIT_WAIT = 60.0
 MAX_RATE_LIMIT_WAIT = 3600.0
-MAX_PAYLOAD_STRING = 1_024
 
 # --- Messages montrés à l'utilisateur (sources.error ou notice) : jamais de donnée reçue ----
 
@@ -290,42 +294,7 @@ async def insert_github_source(
     return source_id
 
 
-# --- Textes reçus : nettoyés, sans secret, bornés -----------------------------------------
-
-# Contrôle, format (dont les inversions de sens, « Trojan Source »), demi-surrogates, usage
-# privé, non attribués, séparateurs de ligne et de paragraphe.
-_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"})
-_WHITESPACE = "\t\n\r"
-
-
-def _clean(text: str) -> str:
-    return "".join(
-        " " if char in _WHITESPACE else char
-        for char in text
-        if char in _WHITESPACE or unicodedata.category(char) not in _HIDDEN_CATEGORIES
-    )
-
-
-def _truncate(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def _safe_text(value: str, limit: int) -> str:
-    """Nettoyé, puis secrets masqués sur le texte ENTIER, puis tronqué (jamais l'inverse :
-    un secret coupé en deux échapperait au masquage)."""
-    return _truncate(scrub_secrets(_clean(value)), limit)
-
-
-def _text(value: object, limit: int = MAX_NAME_LENGTH) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = " ".join(_safe_text(value, MAX_PAYLOAD_STRING * 4).split())
-    return _truncate(text, limit) if text else None
-
-
 # --- Ce qui est conservé d'un élément de l'API (raw_events.payload) -----------------------
-
-Spec = Mapping[str, "Spec | None"]
 
 _REPOSITORY: Spec = {
     "id": None,
@@ -399,38 +368,6 @@ _SPECS: dict[Feed, Spec] = {
         "operation_type": None,
     },
 }
-
-_DROP = object()
-
-
-def _scalar(value: object) -> object:
-    if value is None or isinstance(value, bool):
-        return value
-    if isinstance(value, int):
-        return value if abs(value) < 2**63 else _DROP
-    if isinstance(value, float):
-        return value if math.isfinite(value) else _DROP
-    if isinstance(value, str):
-        return _safe_text(value, MAX_PAYLOAD_STRING)
-    return _DROP
-
-
-def _trim(value: object, spec: Spec) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        return {}
-    kept: dict[str, Any] = {}
-    for key, sub in spec.items():
-        if key not in value:
-            continue
-        child = value[key]
-        if sub is None:
-            scalar = _scalar(child)
-            if scalar is not _DROP:
-                kept[key] = scalar
-        elif isinstance(child, Mapping):
-            kept[key] = _trim(child, sub)
-    return kept
-
 
 _CATEGORY = re.compile(r"[a-z_]{1,40}")
 _DEPENDABOT_TYPES = {
@@ -541,44 +478,11 @@ _VERBS: tuple[tuple[tuple[str, ...], int], ...] = (
 _ACTIVITY_CREATE, _ACTIVITY_CLOSE, _ACTIVITY_OTHER = 1, 3, 99
 
 
-def _mapping(value: object) -> Mapping[str, Any]:
-    return value if isinstance(value, Mapping) else {}
-
-
-def _int(value: object) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**53:
-        return None
-    return value
-
-
-def _time(value: object) -> datetime | None:
-    if not isinstance(value, str) or len(value) > 40:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
-
-
 def _epoch_ms(value: object) -> datetime | None:
     millis = _int(value)
     if millis is None or not _MIN_MS <= millis <= _MAX_MS:
         return None
     return datetime.fromtimestamp(millis / 1000, tz=UTC)
-
-
-def _ip(value: object) -> str | None:
-    if not isinstance(value, str) or len(value) > 45:
-        return None
-    try:
-        return str(ipaddress.ip_address(value))
-    except ValueError:
-        return None
-
-
-def _match(pattern: re.Pattern[str], value: object) -> str | None:
-    return value if isinstance(value, str) and pattern.fullmatch(value) else None
 
 
 def _repository(payload: Mapping[str, Any]) -> tuple[dict[str, Any], str, int]:
@@ -618,14 +522,6 @@ def _cvss(advisory: Mapping[str, Any]) -> float | None:
         ):
             return round(float(score), 1)
     return None
-
-
-def _event(data: dict[str, Any]) -> OcsfEvent:
-    data["message"] = _truncate(data["message"], MAX_MESSAGE_LENGTH)
-    finding = data.get("finding")
-    if finding is not None and finding.get("title"):
-        finding["title"] = _truncate(finding["title"], MAX_NAME_LENGTH)
-    return parse_ocsf(data)
 
 
 def _dependabot(payload: Mapping[str, Any]) -> OcsfEvent:
@@ -1003,30 +899,13 @@ def _bounded_int(value: str | None) -> int | None:
     return int(value) if value is not None and re.fullmatch(r"\d{1,12}", value) else None
 
 
-def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("clé dupliquée")
-        result[key] = value
-    return result
-
-
-def _reject_constant(name: str) -> object:
-    raise ValueError("constante JSON interdite")
-
-
 def _decode(response: _Response) -> object:
     content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
         raise TransientError(MALFORMED_RESPONSE)
     try:
-        return json.loads(
-            response.body.decode("utf-8"),
-            object_pairs_hook=_unique_keys,
-            parse_constant=_reject_constant,
-        )
-    except (ValueError, RecursionError):
+        return strict_json(response.body)
+    except ValueError:
         raise TransientError(MALFORMED_RESPONSE) from None
 
 

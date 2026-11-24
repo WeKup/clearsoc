@@ -28,6 +28,25 @@ de ClearSOC (2.5) :
 - Côté ClearSOC : les résultats arrivent par le webhook existant (signature, anti-rejeu,
   bornes), un secret détecté y est masqué comme en 3.1 (4 + 4 caractères), jamais en clair.
 
+## Notés à l'étape 3.2 (connecteur AWS, rien de codé)
+
+- **Accès AWS par rôle IAM inter-comptes** (`sts:AssumeRole` avec `ExternalId`) à la place des
+  clés d'accès longue durée. C'est la méthode standard pour un SaaS : le client crée un rôle qui
+  fait confiance au compte de ClearSOC, aucune clé ne quitte son compte, les identifiants sont
+  temporaires, et l'`ExternalId` propre à chaque organisation protège contre le « confused
+  deputy » (un autre client qui ferait lire le rôle d'autrui par ClearSOC). Le schéma de
+  credentials est déjà versionné pour l'accueillir (D-11). Les clés d'accès restent pour la
+  Phase 1 (démo locale).
+- **Réinitialiser le backoff du poller après un remplacement de credentials** : aujourd'hui, une
+  source en échec depuis longtemps peut attendre jusqu'à 1 h avant que le poller essaie la
+  nouvelle clé (backoff gardé en mémoire). Le remplacement devrait la rendre immédiatement due.
+- **CloudTrail multi-région** : les événements de services globaux sont lus en us-east-1 depuis
+  la 3.2, mais certaines connexions à la console (compte root, endpoint global avec cookie
+  d'alias) sont enregistrées en us-east-2, us-west-2, eu-north-1 ou ap-southeast-2 ; et une
+  source ne suit qu'une région pour le reste. Lire toutes les régions activées du compte.
+- **Proxy d'entreprise** : un réglage explicite, identique pour tous les connecteurs (GitHub,
+  AWS), au lieu des variables d'environnement, aujourd'hui volontairement ignorées.
+
 ## Douleurs relevées et réponses prévues
 
 | Douleur relevée | Fonctionnalité | Phase | S'appuie sur |

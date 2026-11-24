@@ -48,7 +48,8 @@ EXPECTED_TABLE_PRIVILEGES: dict[str, dict[str, set[str]]] = {
             " last_sync_at, name, organization_id, region, service, status, sync_state)",
             "INSERT(account, created_by, credentials_encrypted, field_mapping, id, name,"
             " organization_id, region, service, status)",
-            "UPDATE(credentials_encrypted, error, status)",
+            # `account` (0012) : l'identifiant de clé AWS masqué change avec la clé.
+            "UPDATE(account, credentials_encrypted, error, status)",
         },
         # Webhook : écrit l'événement brut, ne le relit jamais.
         "raw_events": {"INSERT"},
@@ -261,6 +262,33 @@ async def test_agents_still_list_the_sources_to_poll(
     async with agent_sessions() as session, session.begin():
         rows = (await session.execute(text("SELECT * FROM poller_list_sources()"))).all()
     assert {(a.org_id, a.source_id), (b.org_id, b.source_id)} <= {tuple(r) for r in rows}
+
+
+async def test_api_cannot_read_the_credential_salt(
+    api_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+) -> None:
+    """Le sel des empreintes de credentials (0007) n'est lisible que par les agents, où
+    tournent les connecteurs : l'API ne peut ni le lire, ni le recalculer, ni le modifier
+    (vérifié en 3.2, sous sa propre organisation)."""
+    a, _ = orgs
+    for sql in (
+        "SELECT entity_salt FROM organizations",
+        "SELECT * FROM organizations",
+        "UPDATE organizations SET entity_salt = 'x'",
+    ):
+        async with tenant_session(api_sessions, a.org_id) as session:
+            with pytest.raises(DBAPIError, match="permission denied"):
+                await session.execute(text(sql))
+
+
+async def test_agents_read_the_salt_of_their_organization_only(
+    agent_sessions: Sessions, orgs: tuple[OrgGraph, OrgGraph]
+) -> None:
+    a, _ = orgs
+    async with tenant_session(agent_sessions, a.org_id) as session:
+        rows = (await session.execute(text("SELECT id, entity_salt FROM organizations"))).all()
+    assert [r.id for r in rows] == [a.org_id]
+    assert len(rows[0].entity_salt) == 64
 
 
 async def test_agents_cannot_use_login_or_webhook_lookups(agent_sessions: Sessions) -> None:
