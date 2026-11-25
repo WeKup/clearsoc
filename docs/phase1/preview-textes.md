@@ -436,3 +436,45 @@ acme-corp/dashboard · apps/dashboard/package.json
 3. **Évaluer l'exposition** — Vérifiez si la partie vulnérable du paquet next est atteignable depuis Internet dans les services construits depuis le dépôt acme-corp/dashboard, et notez la conclusion dans l'incident.
 4. **Chercher les autres copies** — Recherchez next 14.2.20 dans vos autres dépôts, images et machines : la même version peut être embarquée ailleurs.
 5. **Automatiser les correctifs** — Activez les propositions automatiques de mise à jour de sécurité, pour que les prochaines versions corrigées arrivent sans attendre une alerte.
+
+## Scénario `hostile`
+
+Clé d'accès AWS exposée puis utilisée, dont TOUS les textes venus des sources sont hostiles (balises script, attributs on*, javascript:, guillemets, entités). Sert aux tests de bout en bout : rien ne doit s'exécuter, tout doit s'afficher comme du texte.
+
+### inc-1000 · Critique · Clé d'accès AWS exposée dans acme-corp/‹img src=x… puis utilisée
+
+Titre brut de la source (alerte déclencheuse) : <svg onload=window.__xss=1>Clé d'accès AWS exposée</svg>
+
+Template : `exposed_secret` · règles : R-SECRET-EXPOSED, R-SOURCE-HIGH · 2 alertes · sources : <img src=x onerror="window.__xss=1">acme, </script><script>window.__xss=1</script> · détecté le 1er nov. 03:41:05 UTC
+
+**Ce qui s'est passé**
+
+Une clé d'accès AWS (AKIA••••MPLE) a été détectée en clair dans le fichier javascript:window.__xss=1//.env du dépôt acme-corp/‹img src=x onerror=window.__xss=1› (commit a3f9c1e) à 03:41 UTC. Sept minutes plus tard, elle a été utilisée par le compte " onfocus="window.__xss=1" autofocus=" depuis 198.51.100.23 (‹i onclick=window.__xss=1›Pays-Bas‹/i›).
+
+**Impact**
+
+La clé a déjà servi depuis une adresse externe : considérez-la comme compromise et révoquez-la avant toute autre action.
+
+**Secret concerné**
+
+```
+clé d'accès AWS · AKIA••••MPLE
+acme-corp/‹img src=x onerror=window.__xss=1› · javascript:window.__xss=1//.env
+commit a3f9c1e · dépôt public · validité : active
+utilisée depuis 198.51.100.23 · " onfocus="window.__xss=1" autofocus="
+```
+
+**Pourquoi c'est suspect**
+
+1. [R-SECRET-EXPOSED] Le secret est identifié (clé d'accès AWS) et il est écrit en clair dans le fichier javascript:window.__xss=1//.env du dépôt acme-corp/‹img src=x onerror=window.__xss=1› (commit a3f9c1e). Le retirer du fichier ne suffit pas : l'historique Git en garde une copie.
+2. [fact:public] Le dépôt est public : n'importe qui peut lire le commit, et des robots parcourent en continu les nouveaux commits publics à la recherche de clés.
+3. [fact:active] La source a vérifié que la clé est toujours active : elle fonctionne pour quiconque l'a copiée.
+4. [fact:credential] Le secret a déjà servi : AKIA••••MPLE a été utilisée par le compte " onfocus="window.__xss=1" autofocus=" depuis 198.51.100.23 (‹i onclick=window.__xss=1›Pays-Bas‹/i›) 7 minutes après la détection.
+
+**Playbook**
+
+1. **Désactiver la clé d'accès** — Désactivez AKIA••••MPLE dans IAM, créez une nouvelle clé pour le même usage, puis supprimez l'ancienne une fois le remplacement vérifié.
+2. **Stocker le secret hors du dépôt** — Placez la nouvelle valeur dans le gestionnaire de secrets de votre CI ou de votre hébergeur, et remplacez-la dans javascript:window.__xss=1//.env par une référence à ce secret.
+3. **Vérifier l'usage de la clé d'accès AWS** — Listez dans CloudTrail les appels signés avec AKIA••••MPLE depuis 03:41 UTC, en priorité ceux qui ne viennent pas de vos adresses habituelles.
+4. **Purger l'historique Git** — Retirez le secret de l'historique du dépôt acme-corp/‹img src=x onerror=window.__xss=1› à partir du commit a3f9c1e avec git filter-repo, puis demandez à l'équipe de recloner le dépôt.
+5. **Bloquer la récidive** — Ajoutez une détection de secrets avant chaque push sur acme-corp/‹img src=x onerror=window.__xss=1› (hook pre-commit et protection côté forge) pour refuser ce type de commit.

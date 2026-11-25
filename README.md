@@ -210,16 +210,30 @@ npm run lint         # ESLint (config officielle Next : core-web-vitals + TypeSc
 npm run build
 ```
 
-## Régression visuelle (`e2e`)
+## Tests de bout en bout et référence visuelle (`e2e`)
+
+Les tests Playwright visent la **stack Docker** (le vrai `compose.yml`, dans un projet à part
+`clearsoc-e2e`, port 3391, secrets neufs : votre stack locale n'est pas touchée). À chaque lancement
+la pile repart de zéro, rejoue la démo `night` (≈ 4 min 30) puis le scénario `hostile` dans un autre
+compte, et se supprime à la fin. Docker et [uv](https://docs.astral.sh/uv/) doivent être installés.
 
 ```bash
 cd e2e
 npm install
 npx playwright install chromium
-npm run visual         # captures de chaque écran comparées aux références, console, comportements
-npm run visual:update  # régénère les références, uniquement après relecture des différences
-npm run dev-checks     # en `next dev` : aucune erreur d'hydratation ni console (avec et sans reduced motion)
+npm run stack          # tout : captures bureau + mobile, parcours, sécurité, mobile (≈ 12 min)
+npm run stack:update   # régénère les captures de référence, uniquement après relecture du diff
+npm run live           # développement rapide contre une stack locale démarrée à part (e2e/live)
 ```
+
+PowerShell : mêmes commandes. Pour itérer sans reconstruire ni rejouer la démo :
+`$env:E2E_KEEP = "1"` (garde la stack allumée) puis `$env:E2E_REUSE = "1"` (ne rejoue pas la démo ;
+les statuts déjà changés restent changés, jamais pour une validation). Arrêt :
+`docker compose -p clearsoc-e2e --env-file e2e/.stack/stack.env --profile demo down -v`.
+
+Les captures (`e2e/stack/__screenshots__/`) sont prises sur `night` avec l'horloge du navigateur
+figée ; les heures d'ingestion, qui dépendent de l'instant du lancement, sont masquées. Elles sont
+valables pour l'heure d'hiver (CET) : voir l'en-tête de `e2e/stack/visual.spec.ts`.
 
 ## Configuration
 

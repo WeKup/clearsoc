@@ -66,6 +66,7 @@ def test_quiet_gives_no_incident() -> None:
     [
         ("ssh-bruteforce", ["ssh_bruteforce"]),
         ("exposed-key", ["exposed_secret"]),
+        ("hostile", ["exposed_secret"]),
         ("mass-download", ["mass_download"]),
         ("cve-critical", ["vuln_critical"]),
         (

@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-25, étape 3.6 terminée (Docker ; rien commité). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-25, étape 3.7 terminée, **Phase 1 terminée** (rien commité depuis la 3.4). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -18,9 +18,18 @@ Faite aussi : **3.4** simulateur (`python -m scripts.simulate <scénario> [--spe
 
 En cours : **3.5** front. **Partie A faite** (client API, auth, sécurité ; détails : decisions.md, « Étape 3.5 — Partie A ») : `lib/api/` (`client.ts` navigateur, `server.ts` écrans serveur, `refresh.ts` refresh sérialisé Web Locks + repli BroadcastChannel, `csrf.ts` seul lecteur de cookie), `src/proxy.ts` (CSP à nonce, webhook en 404, `/login` ou `/resume`), réécritures en liste blanche dans `next.config.mjs`, groupes `app/(app)` et `app/(auth)` (`/login`, `/register`, `/resume`). Tests front : `npm test` dans `apps/web` (Vitest, 115 verts) ; bout en bout contre la vraie API : `e2e/live/` (`npx playwright test -c playwright.live.config.ts`, 7 verts, stack démarrée à part). Rien n'est commité. **3.5 FAITE (A, B, C), rien n'est commité** : client API et sécurité (A), écrans branchés et Next 16.4.5 (B), temps réel SSE, `--anchor last-night`, `npm audit` à 0 (C). Détails : decisions.md, « Étape 3.5 — Parties A, B, C ». Tests front : `npm test` dans `apps/web` (155) ; bout en bout contre la vraie API : `e2e/live/` (`npx playwright test -c playwright.live.config.ts`, 19). **Écran visuel : les anciens tests `e2e/visual` et `e2e/dev` sont en attente de la 3.7** (`test.fixme`, références conservées) : la 3.7 reconstruira la référence sur le scénario `night` avec une horloge figée.
 
-Faite aussi : **3.6 Docker** (rien commité ; détails : decisions.md, « Étape 3.6 ») : `python scripts/init_env.py` puis `docker compose up -d --build` (http://localhost:3000) ; démo : `docker compose --profile demo up -d --build`. Tests de configuration : `uv run pytest tests/deploy` ; test de fumée sous Docker : `uv run pytest tests/deploy/test_stack.py -m stack -s` (10 verts). Suite : 2 230 tests verts, 4 xfail, 14 désélectionnés (`live_*`, `timing`, `stack`) ; front : 161.
+Faite aussi : **3.6 Docker** (rien commité ; détails : decisions.md, « Étape 3.6 ») : `uv run python scripts/init_env.py` puis `docker compose up -d --build` (http://localhost:3000) ; démo : `docker compose --profile demo up -d --build`. Tests de configuration : `uv run pytest tests/deploy` ; test de fumée sous Docker : `uv run pytest tests/deploy/test_stack.py -m stack -s` (10 verts). Suite : 2 230 tests verts, 4 xfail, 14 désélectionnés (`live_*`, `timing`, `stack`) ; front : 161.
 
-Reste : 3.7 e2e (dont la nouvelle référence visuelle). **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+Faite aussi : **3.7 e2e** (rien commité ; détails : decisions.md, « Étape 3.7 »). **La Phase 1 est terminée** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+- Carte des attaques vide corrigée : `POST /sources` accepte `region` (démo seulement), le simulateur envoie celle du scénario. `night` = **6 attaques**.
+- `scripts/init_env.py` vérifie la version de Python ; commande du README : `uv run python scripts/init_env.py`.
+- Scénario `hostile` (valeurs hostiles partout), dans `SCENARIOS`.
+- E2E sur la stack Docker : `cd e2e && npm run stack` (≈ 12 min, 78 tests, 3 exécutions d'affilée vertes) ; captures de référence : `e2e/stack/__screenshots__/` (39), `npm run stack:update` après relecture. `e2e/live` reste pour le développement rapide ; `e2e/visual` et `e2e/dev` n'existent plus.
+- CI : `.github/workflows/ci.yml` (jamais exécuté sur GitHub). Stack Docker et e2e restent en local.
+- Aucune attaque perdue en silence : une source sans région (GitHub, webhook réel) donne une attaque sans position de cible (migration 0014, `coords: null`, point sans ligne sur la carte) ; une attaque sans position d'origine produit un WARNING et incrémente `attacks.UNPLACED` (compteur du processus).
+- **À faire au passage à l'heure d'été** (dernier dimanche de mars) : régénérer la référence visuelle (`cd e2e && npm run stack:update`, après relecture du diff) : les heures UTC des textes de `night` bougent d'une heure.
+- **À faire après le premier push** : vérifier la première exécution de la CI sur GitHub (`.github/workflows/ci.yml` n'a jamais tourné ; en particulier la suite Python avec Docker du runner et la durée des 45 min allouées).
+- Suite Python : 2 251 tests verts, 4 xfail, 14 désélectionnés (`live_*`, `timing`, `stack`) ; front : 161 ; test de fumée Docker : 10.
 
 ## Décisions qui comptent pour la suite
 
@@ -123,7 +132,7 @@ Reste : 3.7 e2e (dont la nouvelle référence visuelle). **La Phase 1 s'arrête 
   - démo : profil `demo` = `api-demo` (`DEMO_MODE=1`, joignable par le seul simulateur) + `simulate` (ponctuel, `night --anchor last-night --reset`) ;
   - `CLEARSOC_HTTPS=1` : HSTS + `upgrade-insecure-requests` (désactivés par défaut).
   - agents : pulsation (`clearsoc_agents/heartbeat.py`) ; un job qui travaille depuis plus de 15 min ou une boucle figée → plus de pulsation → `unhealthy` puis fin du processus par le chien de garde (60 s) et relance par Docker. Un nouveau job du runner doit signaler ses phases de travail (`activity=heartbeat.activity(nom)`), sinon il n'est pas surveillé.
-- **3.7 e2e, conditions venues de 3.6** :
+- **3.7 e2e, conditions venues de 3.6 (faites)** :
   - **décision de Maxime** : les e2e visent la stack Docker ; `e2e/live` reste pour le développement rapide ;
   - viser la stack Docker (`clearsoc-smoke` dans `test_stack.py` montre comment : projet séparé, port 3390, `.env` temporaire) ou la stack locale de `e2e/live` ; la démo est `docker compose --profile demo run --rm simulate` ;
   - un test qui enchaîne beaucoup de connexions depuis l'hôte atteint la limite par IP (30 par minute) : tous les navigateurs de l'hôte ont la même adresse vue par l'API (passerelle Docker).
@@ -151,10 +160,11 @@ Reste : 3.7 e2e (dont la nouvelle référence visuelle). **La Phase 1 s'arrête 
 - **gitleaks** : binaire du hook pre-commit (`~/.cache/pre-commit/*/golangenv-default/bin/gitleaks.exe`) ; scanner une copie des fichiers du dépôt (`git ls-files -co --exclude-standard`), pas le dossier entier (`.venv`, `node_modules`).
 - `uv` doit être dans le PATH pour le hook mypy de pre-commit.
 - **Jetons de test GitHub** : toujours assemblés à l'exécution (`github_support.FINE_GRAINED_TOKEN`), sinon gitleaks les signale dans le code.
+- **Un test qui lance `subprocess`** doit être ajouté à `SUBPROCESS_ALLOWED` (`test_architecture.py`), avec sa justification.
 - **Heredoc dans l'outil Bash** : un texte français contenant `'` peut casser un heredoc ; écrire les fichiers avec l'outil d'écriture.
 - **botocore** : `max_attempts` compte les reprises (2 tentatives pour 1) ; écrire `total_max_attempts`. En DEBUG, botocore journalise l'en-tête `Authorization` (identifiant de clé complet).
 - **`next build` et l'avis de sécurité de Next** : le build s'arrête une fois sur deux sur un avis (next ≤ 16.4.4) ; relancer. Correctif en partie C.
-- **Captures Playwright depuis la 3.5** : les écrans exigent une session et de vraies données ; les tests `e2e/visual` et `e2e/dev` sont `test.fixme` jusqu'à la 3.7 (références `map` mises à jour en 3.5 B, les autres conservées telles quelles).
+- **Captures Playwright (3.7)** : `e2e/stack/visual.spec.ts`, horloge figée, `<time>` masqués, valables en heure d'hiver (CET) ; régénérer après relecture si les textes UTC bougent d'une heure.
 - **Démo** : `uv run python -m scripts.simulate night --anchor last-night --reset` (widget : 2 critiques, 5 alertes). Le widget compte un incident si `first_seen` (événement) OU `created_at` (réception) tombe dans la nuit ; heure future ramenée à la réception à l ingestion. `WEBHOOK_BASE_URL` (front, serveur) = origine publique du webhook : sous Docker, `APP_ORIGIN` (edge sert le webhook sur la même origine).
 - **Stack locale pour `e2e/live`** : Postgres (`pgvector/pgvector:pg16`) et Redis en conteneurs liés à 127.0.0.1, migrations, `python -m clearsoc_db.roles`, API avec `APP_ORIGIN=http://localhost:3100` et `DEMO_MODE=1`.
 - **Erreurs 422 d'une union discriminée** : le champ est nommé `body.<service>.<champ>` (`body.github.token`), et un champ inconnu `body.github.<inconnu>` (la clé reçue n'est pas recopiée).

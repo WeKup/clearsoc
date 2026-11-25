@@ -81,6 +81,48 @@
     }),
   ])
 # ---
+# name: test_scenario_texts[hostile]
+  list([
+    dict({
+      'alerts': 2,
+      'id': 'inc-1000',
+      'playbook': list([
+        "Désactiver la clé d'accès — Désactivez AKIA••••MPLE dans IAM, créez une nouvelle clé pour le même usage, puis supprimez l'ancienne une fois le remplacement vérifié.",
+        'Stocker le secret hors du dépôt — Placez la nouvelle valeur dans le gestionnaire de secrets de votre CI ou de votre hébergeur, et remplacez-la dans javascript:window.__xss=1//.env par une référence à ce secret.',
+        "Vérifier l'usage de la clé d'accès AWS — Listez dans CloudTrail les appels signés avec AKIA••••MPLE depuis 03:41 UTC, en priorité ceux qui ne viennent pas de vos adresses habituelles.",
+        "Purger l'historique Git — Retirez le secret de l'historique du dépôt acme-corp/‹img src=x onerror=window.__xss=1› à partir du commit a3f9c1e avec git filter-repo, puis demandez à l'équipe de recloner le dépôt.",
+        'Bloquer la récidive — Ajoutez une détection de secrets avant chaque push sur acme-corp/‹img src=x onerror=window.__xss=1› (hook pre-commit et protection côté forge) pour refuser ce type de commit.',
+      ]),
+      'reasoning': list([
+        "[R-SECRET-EXPOSED] Le secret est identifié (clé d'accès AWS) et il est écrit en clair dans le fichier javascript:window.__xss=1//.env du dépôt acme-corp/‹img src=x onerror=window.__xss=1› (commit a3f9c1e). Le retirer du fichier ne suffit pas : l'historique Git en garde une copie.",
+        "[fact:public] Le dépôt est public : n'importe qui peut lire le commit, et des robots parcourent en continu les nouveaux commits publics à la recherche de clés.",
+        "[fact:active] La source a vérifié que la clé est toujours active : elle fonctionne pour quiconque l'a copiée.",
+        '[fact:credential] Le secret a déjà servi : AKIA••••MPLE a été utilisée par le compte " onfocus="window.__xss=1" autofocus=" depuis 198.51.100.23 (‹i onclick=window.__xss=1›Pays-Bas‹/i›) 7\xa0minutes après la détection.',
+      ]),
+      'rules': list([
+        'R-SECRET-EXPOSED',
+        'R-SOURCE-HIGH',
+      ]),
+      'severity': 'critical',
+      'source_title': "<svg onload=window.__xss=1>Clé d'accès AWS exposée</svg>",
+      'summary': dict({
+        'exposed': dict({
+          'heading': 'Secret concerné',
+          'lines': list([
+            "clé d'accès AWS · AKIA••••MPLE",
+            'acme-corp/‹img src=x onerror=window.__xss=1› · javascript:window.__xss=1//.env',
+            'commit a3f9c1e · dépôt public · validité : active',
+            'utilisée depuis 198.51.100.23 · " onfocus="window.__xss=1" autofocus="',
+          ]),
+        }),
+        'happened': 'Une clé d\'accès AWS (AKIA••••MPLE) a été détectée en clair dans le fichier javascript:window.__xss=1//.env du dépôt acme-corp/‹img src=x onerror=window.__xss=1› (commit a3f9c1e) à 03:41 UTC. Sept minutes plus tard, elle a été utilisée par le compte " onfocus="window.__xss=1" autofocus=" depuis 198.51.100.23 (‹i onclick=window.__xss=1›Pays-Bas‹/i›).',
+        'impact': 'La clé a déjà servi depuis une adresse externe : considérez-la comme compromise et révoquez-la avant toute autre action.',
+      }),
+      'template': 'exposed_secret',
+      'title': "Clé d'accès AWS exposée dans acme-corp/‹img src=x… puis utilisée",
+    }),
+  ])
+# ---
 # name: test_scenario_texts[mass-download]
   list([
     dict({

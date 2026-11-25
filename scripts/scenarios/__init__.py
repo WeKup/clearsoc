@@ -36,7 +36,15 @@ from clearsoc_shared.fingerprint import protect_credential
 from clearsoc_shared.ocsf import OcsfEvent, parse_ocsf
 
 SCENARIO_DIR = Path(__file__).parent
-SCENARIOS = ("night", "quiet", "ssh-bruteforce", "exposed-key", "mass-download", "cve-critical")
+SCENARIOS = (
+    "night",
+    "quiet",
+    "ssh-bruteforce",
+    "exposed-key",
+    "mass-download",
+    "cve-critical",
+    "hostile",
+)
 # Sel des rejeux en mémoire (aperçu, tests golden) : sans effet sur les textes, seulement sur la
 # corrélation. Jamais celui d'une vraie organisation.
 OFFLINE_SALT = "offline"
