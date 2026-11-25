@@ -1,6 +1,6 @@
 """Premier lancement de la stack Docker : génère les secrets dans `.env` (jamais commité).
 
-    python scripts/init_env.py            # crée .env à la racine du dépôt
+    uv run python scripts/init_env.py     # crée .env à la racine du dépôt
     docker compose up -d --build
 
 Aucun mot de passe par défaut : compose.yml exige chaque secret (`${NOM:?…}`) et refuse de
@@ -8,7 +8,9 @@ démarrer sans `.env`. Le fichier n'est JAMAIS écrasé : s'il existe, le script
 rien toucher (changer un mot de passe de rôle après coup demande de relancer les migrations,
 voir le README). Rien de secret n'est affiché.
 
-Bibliothèque standard uniquement : le script tourne avec n'importe quel Python 3.12, sans uv.
+Bibliothèque standard uniquement. `uv run` choisit le bon Python (3.12) : le `python` du système
+est souvent plus ancien (3.7 sous Windows), d'où la vérification de version avant toute
+définition (les annotations `dict[str, str]` et `X | None` échouent sur Python < 3.10).
 """
 
 import argparse
@@ -17,6 +19,18 @@ import os
 import secrets
 import sys
 from pathlib import Path
+
+MINIMUM_PYTHON = (3, 12)  # = requires-python de pyproject.toml (testé)
+
+if sys.version_info[:2] < MINIMUM_PYTHON:  # avant toute annotation récente : pas de traceback
+    sys.stderr.write(
+        "ClearSOC demande Python {}.{} ou plus ; ce Python est le {}.{}.{}.\n"
+        "Lancez le script avec uv, qui choisit la bonne version :\n"
+        "    uv run python scripts/init_env.py\n".format(
+            MINIMUM_PYTHON[0], MINIMUM_PYTHON[1], *sys.version_info[:3]
+        )
+    )
+    raise SystemExit(1)
 
 DEFAULT_TARGET = Path(__file__).resolve().parents[1] / ".env"
 

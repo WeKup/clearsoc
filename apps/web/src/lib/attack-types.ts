@@ -7,7 +7,8 @@ export type LonLat = readonly [lon: number, lat: number];
 
 export interface AttackTarget {
   name: string;
-  coords: LonLat;
+  /** Absente pour une source sans région : l'attaquant s'affiche, sans ligne vers une cible. */
+  coords: LonLat | null;
 }
 
 export interface Attack {

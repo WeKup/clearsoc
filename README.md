@@ -5,10 +5,12 @@ Plateforme SOC cloud-native pour petites équipes tech. Le produit, l'identité 
 
 ## Docker : tout ClearSOC en une commande
 
-Prérequis : Docker Desktop (Compose v2) et Python 3.12 pour le script de premier lancement.
+Prérequis : Docker Desktop (Compose v2) et [uv](https://docs.astral.sh/uv/), qui fournit Python 3.12 pour
+le script de premier lancement (le `python` du système est souvent trop ancien : 3.7 sous Windows,
+le script le dit clairement et s'arrête).
 
 ```bash
-python scripts/init_env.py        # UNE fois : génère tous les secrets dans .env (jamais commité)
+uv run python scripts/init_env.py # UNE fois : génère tous les secrets dans .env (jamais commité)
 docker compose up -d --build      # http://localhost:3000 → créer un compte sur /register
 ```
 
@@ -133,7 +135,8 @@ uv run pre-commit install                 # active les contrôles au commit (git
 uv run pytest                             # tous les tests (Docker doit tourner)
 uv run pytest -m "not docker"             # sans Docker
 uv run pytest -m timing                   # mesures de temps (hors suite par défaut)
-uv run ruff check . && uv run ruff format --check .
+uv run ruff check .
+uv run ruff format --check .
 uv run mypy                               # typage strict
 uv run pre-commit run --all-files         # tous les contrôles du commit, sur tout le dépôt
 uv run python -m scripts.audit            # vulnérabilités : pip-audit + npm audit (seuil high)
@@ -160,7 +163,10 @@ base. Aucun appel vers GitHub ou AWS. Les adresses IP viennent des plages de doc
 ```bash
 # 1. Le serveur doit être en mode démo (API) : DEMO_MODE=1. Jamais en production.
 # 2. Choisir le mot de passe du compte de démo (il n'est écrit nulle part) :
-export CLEARSOC_DEMO_PASSWORD='...'                 # PowerShell : $env:CLEARSOC_DEMO_PASSWORD = '...'
+# bash / zsh :
+export CLEARSOC_DEMO_PASSWORD='...'
+# PowerShell (pas de `&&` ni de `export`) :
+$env:CLEARSOC_DEMO_PASSWORD = '...'
 # 3. Commande de démo : la nuit simulée est placée dans la NUIT PRÉCÉDENTE (23h → 8h), pour que
 #    « Pendant que tu dormais » affiche 2 critiques et 5 à vérifier, 3 600 fois plus vite :
 uv run python -m scripts.simulate night --anchor last-night --reset

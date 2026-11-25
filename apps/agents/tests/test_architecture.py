@@ -28,6 +28,8 @@ SUBPROCESS_ALLOWED = {
     ROOT / "tests/deploy/test_images.py",
     ROOT / "tests/deploy/test_build_context.py",
     ROOT / "tests/deploy/test_stack.py",
+    # Lance scripts/init_env.py sous une version de Python simulée (code fixe, sans shell).
+    ROOT / "tests/deploy/test_init_env.py",
 }
 
 SOURCE_NAMES = (

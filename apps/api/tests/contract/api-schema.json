@@ -129,9 +129,17 @@
         },
         "target": {
           "additionalProperties": false,
+          "description": "`coords` est `null` pour une source sans région (GitHub, webhook réel) : point sans ligne.",
           "properties": {
             "coords": {
-              "$ref": "#/definitions/ApiLonLat"
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ApiLonLat"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "name": {
               "type": "string"

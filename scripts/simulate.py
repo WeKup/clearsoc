@@ -342,7 +342,9 @@ class Simulator:
                 " --reset (supprime uniquement les données de démo)."
             )
 
-    async def _webhook_for(self, name: str, existing: Mapping[str, str]) -> tuple[str, str]:
+    async def _webhook_for(
+        self, name: str, region: str | None, existing: Mapping[str, str]
+    ) -> tuple[str, str]:
         """(chemin, secret) du webhook de la source de démo `name`, créée ou renouvelée."""
         if name in existing:
             response = await self._call("POST", f"/sources/{existing[name]}/rotate-secret")
@@ -350,9 +352,11 @@ class Simulator:
                 raise SimulationError(f"renouvellement du secret refusé ({response.status_code})")
             webhook = response.json()
         else:
-            response = await self._call(
-                "POST", "/sources", body={"service": "webhook", "name": name, "demo": True}
-            )
+            # La région du scénario place la cible sur la carte des attaques.
+            body: dict[str, Any] = {"service": "webhook", "name": name, "demo": True}
+            if region:
+                body["region"] = region
+            response = await self._call("POST", "/sources", body=body)
             if response.status_code == 422 and response.json().get("error") == "demo_disabled":
                 raise SimulationError("le serveur n'est pas en mode démo (DEMO_MODE=1)")
             if response.status_code != 201:
@@ -412,7 +416,9 @@ class Simulator:
         existing = await self._existing_demo_sources()
         webhooks: dict[str, tuple[str, str]] = {}
         for key, source in scenario.sources.items():
-            webhooks[key] = await self._webhook_for(f"{SOURCE_PREFIX}{source.name}", existing)
+            webhooks[key] = await self._webhook_for(
+                f"{SOURCE_PREFIX}{source.name}", source.region, existing
+            )
 
         now = datetime.fromtimestamp(self._clock(), UTC)
         anchor_at = last_night_anchor(now, timezone) if anchor == "last-night" else None

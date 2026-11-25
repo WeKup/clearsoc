@@ -44,6 +44,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from clearsoc_agents.attacks import (
+    NO_ORIGIN_POSITION,
     Geolocator,
     attack_type,
     is_mappable_ip,
@@ -51,6 +52,7 @@ from clearsoc_agents.attacks import (
     label_for,
     localize_event,
     no_geolocation,
+    note_unplaced,
     origin_from_event,
 )
 from clearsoc_agents.base import BaseAgent, RetryPolicy
@@ -231,6 +233,8 @@ class AnalystAgent(BaseAgent):
             return
         if not is_mappable_ip(ip, demo=source.is_demo):
             return
+        # Sans région (beaucoup de sources n'en ont pas) : pas de position de cible, l'attaque est
+        # tout de même enregistrée (point sans ligne). La cible n'est jamais une condition.
         target = region_location(source.region)
         # `event` est déjà localisé (`_localize`) : position du scénario pour la démo, de la base
         # locale pour une source réelle. Sans endpoint pour porter la position (adresse de
@@ -239,7 +243,10 @@ class AnalystAgent(BaseAgent):
         endpoint = event.src_endpoint
         if origin is None and not source.is_demo and (endpoint is None or endpoint.ip != ip):
             origin = await self.geolocate(ip)
-        if origin is None or target is None:
+        if origin is None:
+            note_unplaced(
+                NO_ORIGIN_POSITION, kind=kind, severity=alert.severity, service=source.service
+            )
             return
         await _insert_attack(
             session,
@@ -254,8 +261,8 @@ class AnalystAgent(BaseAgent):
                 "origin_lon": origin.lon,
                 "origin_lat": origin.lat,
                 "target_name": source.name,
-                "target_lon": target.lon,
-                "target_lat": target.lat,
+                "target_lon": target.lon if target else None,
+                "target_lat": target.lat if target else None,
                 "attack_type": kind.value,
                 "label": label_for(event, kind),
                 "severity": alert.severity,

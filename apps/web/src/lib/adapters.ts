@@ -77,7 +77,10 @@ export function toAttack(api: ApiAttack): Attack {
     ip: api.ip,
     country: { name: api.country.name, code: api.country.code },
     origin: [api.origin[0], api.origin[1]],
-    target: { name: api.target.name, coords: [api.target.coords[0], api.target.coords[1]] },
+    target: {
+      name: api.target.name,
+      coords: api.target.coords ? [api.target.coords[0], api.target.coords[1]] : null,
+    },
     type: api.type,
     label: api.label,
     severity: api.severity,

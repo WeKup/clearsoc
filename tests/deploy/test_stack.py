@@ -283,6 +283,21 @@ def test_demo_night_gives_two_critical_and_five_to_check(stack: Stack, http: htt
             break
         time.sleep(3)
     assert (night["critical"], night["warning"]) == (2, 5), night
+    # La carte des attaques est alimentée (3.7 : elle restait vide, la source de démo n'avait pas
+    # de région) : 6 attaques, dont 1 critique, depuis RU, VN et CN, vers les régions du scénario.
+    attacks: list[dict[str, Any]] = []
+    for _ in range(20):
+        attacks = session.request("GET", "/api/v1/attacks?period=30d").json()["items"]
+        if len(attacks) >= 6:
+            break
+        time.sleep(3)
+    assert sorted((a["ip"], a["country"]["code"]) for a in attacks) == sorted(
+        [("192.0.2.150", "RU")] + [("203.0.113.77", "VN")] * 3 + [("203.0.113.42", "CN")] * 2
+    ), attacks
+    assert {a["target"]["name"] for a in attacks} == {
+        "Démo · prod-eu-west-3",
+        "Démo · acme-analytics-prod",
+    }
     for path in ("/", "/incidents", "/sources", "/map"):
         page = session.request("GET", path)
         assert page.status_code == 200, path

@@ -106,6 +106,39 @@ async def test_night_anchored_on_last_night_fills_the_morning_briefing(
     assert len(night["incidents"]) == 7
 
 
+async def test_night_draws_the_attacks_on_the_map(
+    demo_http: httpx.AsyncClient,
+    settings: DemoSettings,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+) -> None:
+    """La carte est alimentée par le vrai pipeline (trou constaté en 3.7 : `/attacks` vide).
+
+    Attendu, déduit du scénario : une attaque par alerte de brute force (R-BRUTEFORCE : plus de
+    10 échecs en 5 minutes, une alerte par fenêtre) et par connexion réussie qui suit
+    (R-BRUTEFORCE-SUCCESS). 192.0.2.150 RU : 85 échecs en ~5 min = 1. 203.0.113.77 VN : 412 échecs
+    sur ~9 min = 3 fenêtres. 203.0.113.42 CN : 150 échecs en 5 min, puis la connexion réussie = 2.
+    Aucune pour 192.0.2.10 (sans position dans le scénario) ni pour 198.51.100.23 (exfiltration :
+    pas un type d'attaque de la carte). Total : 6.
+    """
+    await _simulator(demo_http, settings).run("night", speed=3600)
+    await run_agents(agent_sessions, redis)
+    response = await demo_http.get(f"{PREFIX}/attacks?period=30d")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert Counter((a["ip"], a["country"]["code"], a["type"]) for a in items) == {
+        ("192.0.2.150", "RU", "brute-force"): 1,
+        ("203.0.113.77", "VN", "brute-force"): 3,
+        ("203.0.113.42", "CN", "brute-force"): 2,
+    }
+    # La cible est la région de la source du scénario (Paris pour aws-prod, eu-west-3).
+    assert {a["target"]["name"] for a in items} == {
+        "Démo · prod-eu-west-3",
+        "Démo · acme-analytics-prod",
+    }
+    assert all(a["target"]["coords"] != [None, None] for a in items)
+
+
 async def test_exposed_key_gives_a_single_critical_incident(
     demo_http: httpx.AsyncClient,
     settings: DemoSettings,

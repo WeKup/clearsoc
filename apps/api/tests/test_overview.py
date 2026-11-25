@@ -151,6 +151,35 @@ async def test_attacks_are_filtered_by_period_type_and_severity(
     assert attack["country"] == {"name": "Pays-Bas", "code": "NL"}
 
 
+async def test_an_attack_without_a_target_position_is_listed_with_null_coordinates(
+    world: World, seed_sessions: Sessions
+) -> None:
+    """Source sans région (GitHub, webhook réel) : l'attaquant est listé, sans position de cible."""
+    async with seed_sessions() as session, session.begin():
+        await session.execute(
+            insert(Attack).values(
+                organization_id=world.a.org_id,
+                source_id=world.a.sources[0],
+                ip="198.51.100.9",
+                country_name="Brésil",
+                country_code="BR",
+                origin_lon=-46.63,
+                origin_lat=-23.55,
+                target_name="acme-corp",
+                target_lon=None,
+                target_lat=None,
+                attack_type="scan",
+                label="Scan de ports",
+                severity="warning",
+                at=T0 - timedelta(hours=2),
+            )
+        )
+    payload = (await world.a.client.get(f"{PREFIX}/attacks")).json()
+    [attack] = [a for a in payload["items"] if a["ip"] == "198.51.100.9"]
+    assert attack["origin"] == [-46.63, -23.55]
+    assert attack["target"] == {"name": "acme-corp", "coords": None}
+
+
 # --- Tableau de bord -----------------------------------------------------------------------
 
 

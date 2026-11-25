@@ -41,6 +41,9 @@ class Attack(TenantMixin, Base):
             " AND target_lon BETWEEN -180 AND 180 AND target_lat BETWEEN -90 AND 90",
             name="coordinates_valid",
         ),
+        CheckConstraint(
+            "(target_lon IS NULL) = (target_lat IS NULL)", name="target_coordinates_together"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_id)
@@ -53,8 +56,9 @@ class Attack(TenantMixin, Base):
     origin_lon: Mapped[float]
     origin_lat: Mapped[float]
     target_name: Mapped[str] = mapped_column(Text)
-    target_lon: Mapped[float]
-    target_lat: Mapped[float]
+    # Absentes quand la source n'a pas de région (GitHub, webhook réel) : point sans ligne.
+    target_lon: Mapped[float | None]
+    target_lat: Mapped[float | None]
     attack_type: Mapped[str] = mapped_column(Text)
     label: Mapped[str] = mapped_column(Text)
     severity: Mapped[str] = mapped_column(Text)

@@ -146,6 +146,8 @@ export interface ArcGeometry {
   from: Point;
   control: Point;
   to: Point;
+  /** Faux pour une attaque sans position de cible : seul le point d'origine se dessine. */
+  hasTarget: boolean;
   color: string;
   /** Rang d'apparition (décalage de la boucle). */
   index: number;
@@ -155,14 +157,23 @@ export function buildArcs(attacks: Attack[], projection: GeoProjection): ArcGeom
   const arcs: ArcGeometry[] = [];
   attacks.forEach((attack, index) => {
     const from = projection([...attack.origin] as [number, number]);
-    const to = projection([...attack.target.coords] as [number, number]);
+    const coords = attack.target.coords;
+    const to = coords ? projection([...coords] as [number, number]) : from;
     if (!from || !to) return;
     const distance = Math.hypot(to[0] - from[0], to[1] - from[1]);
     // Arc bombé vers le haut : le point de contrôle monte d'environ 28 % de la distance,
     // avec un minimum pour que les trajets courts (Europe) gardent une vraie courbe.
     const lift = Math.max(distance * 0.28, 36);
     const control: Point = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 - lift];
-    arcs.push({ attack, from, control, to, color: SEVERITY_HEX[attack.severity], index });
+    arcs.push({
+      attack,
+      from,
+      control,
+      to,
+      hasTarget: coords !== null,
+      color: SEVERITY_HEX[attack.severity],
+      index,
+    });
   });
   return arcs;
 }
@@ -187,7 +198,7 @@ function localTime(now: number, index: number): number {
 /** Ids des attaques en train de s'animer (tracé ou impact) : sert à animer le panneau. */
 export function activeAttackIds(now: number, arcs: ArcGeometry[]): string[] {
   return arcs
-    .filter((arc) => localTime(now, arc.index) < DRAW + RIPPLE)
+    .filter((arc) => arc.hasTarget && localTime(now, arc.index) < DRAW + RIPPLE)
     .map((arc) => arc.attack.id);
 }
 
@@ -342,7 +353,9 @@ export function drawFrame(ctx: CanvasRenderingContext2D, now: number, state: Fra
   // Cibles : anneau discret, toujours visible.
   const targets = new Map<string, ArcGeometry>();
   for (const arc of arcs) {
-    if (!targets.has(arc.attack.target.name)) targets.set(arc.attack.target.name, arc);
+    if (arc.hasTarget && !targets.has(arc.attack.target.name)) {
+      targets.set(arc.attack.target.name, arc);
+    }
   }
   ctx.globalAlpha = 1;
   ctx.strokeStyle = "rgba(250, 250, 250, 0.4)";
@@ -369,6 +382,16 @@ export function drawFrame(ctx: CanvasRenderingContext2D, now: number, state: Fra
       alpha = 0.9 * fade * dim;
     }
     const visible = alpha > 0.01;
+
+    if (!arc.hasTarget) {
+      // Sans cible : un point d'origine toujours visible (pas de tracé, de comète ni d'impact),
+      // avec son onde d'origine hors mouvement réduit.
+      ctx.globalAlpha = (highlighted ? 1 : 0.9) * dim;
+      ctx.fillStyle = arc.color;
+      fillCircle(ctx, arc.from[0], arc.from[1], highlighted ? 4 : 3);
+      if (!reduced) originPulse(ctx, arc, now, highlighted ? 1 : dim);
+      continue;
+    }
 
     if (visible) {
       ctx.globalAlpha = alpha;

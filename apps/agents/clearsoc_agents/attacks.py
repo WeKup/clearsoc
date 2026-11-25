@@ -9,13 +9,20 @@ Une alerte devient une attaque si, et seulement si :
 - son origine est localisée. Source de DÉMO : par l'événement (`src_endpoint.geo`, le
   scénario la fournit). Source RÉELLE : uniquement par la base locale (`geoip.py`) ; ce que la
   source déclare dans l'événement est ignoré, ce n'est jamais un privilège ;
-- la région de la source est dans la table statique (`clearsoc_shared.regions`).
+- la région de la source, si elle en a une, est dans la table statique
+  (`clearsoc_shared.regions`). Sans région (toute source qui n'est pas rattachée à une région
+  cloud, une source de démo sans région), l'attaque est enregistrée SANS position de cible :
+  l'attaquant s'affiche, sans ligne. La cible n'est qu'un décor, jamais une condition.
 
-Il manque un élément : pas d'attaque, sans erreur. Une ligne fausse sur la carte serait pire
-qu'une ligne absente.
+Une attaque qui n'est pas une attaque (adresse privée, simple information, type inconnu) est un
+filtre : rien à dire. Une attaque qui ne peut pas être placée faute de position d'ORIGINE est une
+perte : jamais en silence (`note_unplaced` : WARNING et compteur). Une ligne fausse sur la carte
+serait pire qu'une ligne absente, mais une ligne absente doit se voir.
 """
 
 import ipaddress
+import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -30,6 +37,13 @@ from clearsoc_shared.enums import AttackType, Severity
 from clearsoc_shared.ocsf import FindingType, GeoLocation, OcsfEvent
 
 LABEL_MAX = 64
+
+log = logging.getLogger("clearsoc.agents.attacks")
+
+# Attaques détectées mais non placées sur la carte, par raison. Compteur du processus : il repart
+# de zéro au redémarrage des agents (la ligne de journal, elle, porte le total courant).
+UNPLACED: Counter[str] = Counter()
+NO_ORIGIN_POSITION = "no-origin-position"
 
 DEFAULT_LABELS = {
     AttackType.BRUTE_FORCE: "Brute force",
@@ -82,6 +96,22 @@ def is_mappable_ip(ip: str, *, demo: bool) -> bool:
     if address.is_global and not address.is_multicast:
         return True
     return demo and any(address in network for network in _DOCUMENTATION_NETWORKS)
+
+
+def note_unplaced(reason: str, *, kind: AttackType, severity: str, service: str) -> int:
+    """Signale une attaque détectée mais non placée. Aucune adresse, aucun nom, aucun texte venu
+    d'une source : la raison, le type, la sévérité et le service (valeurs de listes fermées)."""
+    UNPLACED[reason] += 1
+    total = UNPLACED[reason]
+    log.warning(
+        "Attaque non placée sur la carte : raison=%s type=%s sévérité=%s service=%s total=%d",
+        reason,
+        kind.value,
+        severity,
+        service,
+        total,
+    )
+    return total
 
 
 def is_mappable_severity(severity: str) -> bool:

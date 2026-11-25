@@ -1,11 +1,13 @@
 """Attaques sur la carte (D-16) : mapping, IP publiques seulement, table des régions."""
 
+import logging
 from typing import Any
 
 import pytest
 import redis.asyncio as aioredis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import clearsoc_agents.attacks as attacks_module
 from agents_support import (
     ATTACKER_IP,
     T0,
@@ -146,14 +148,11 @@ async def test_mappable_alert_becomes_an_attack(
     [
         pytest.param(_recon("10.1.2.3"), {}, id="ip-privee"),
         pytest.param(_recon("203.0.113.9"), {}, id="rfc5737-source-reelle"),
-        pytest.param(_recon(geo=None), {}, id="origine-inconnue"),
-        pytest.param(_recon(), {"region": None}, id="sans-region"),
-        pytest.param(_recon(), {"region": "mars-north-1"}, id="region-inconnue"),
         pytest.param(detection(), {}, id="type-inconnu"),
         pytest.param(_recon(severity_id=1), {}, id="info"),
     ],
 )
-async def test_no_attack_when_something_is_missing(
+async def test_no_attack_when_it_is_not_one(
     seed_sessions: Sessions,
     agent_sessions: Sessions,
     redis: aioredis.Redis,
@@ -307,3 +306,117 @@ async def test_the_country_never_changes_the_severity_of_the_incident(
     await agent.process(Delivery(message, "1-0", 1))
     [incident] = await rows_of(agent_sessions, src.organization_id, Incident)
     assert incident.severity == "critical"  # R-SOURCE-HIGH, quel que soit le pays
+
+
+# --- Aucune attaque perdue en silence (3.7) -----------------------------------------------
+#
+# Le pipeline abandonnait une attaque dont la SOURCE n'a pas de région (donc pas de position de
+# cible) : sans erreur, sans trace. C'est le cas de toute source réelle GitHub ou webhook, et des
+# sources de démo sans région. La cible n'est qu'un décor : l'attaquant s'affiche sans ligne.
+
+UNKNOWN_REGIONS = [
+    pytest.param({"region": None}, id="sans-region"),
+    pytest.param({"region": "mars-north-1"}, id="region-inconnue"),
+]
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("source", UNKNOWN_REGIONS)
+async def test_a_demo_source_without_a_target_position_still_gives_an_attack(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
+    source: dict[str, Any],
+) -> None:
+    [attack] = await _attacks(
+        seed_sessions, agent_sessions, redis, triage, analyst, _recon(), is_demo=True, **source
+    )
+    assert (str(attack.ip), attack.country_code) == (ATTACKER_IP, "NL")
+    assert (attack.origin_lon, attack.origin_lat) == (4.90, 52.37)
+    assert attack.target_name == "prod-eu-west-3"
+    assert (attack.target_lon, attack.target_lat) == (None, None)
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("service", ["github", "webhook"])
+async def test_a_real_source_without_a_region_still_puts_the_attacker_on_the_map(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    service: str,
+) -> None:
+    """GitHub et les webhooks réels n'ont jamais de région : leurs attaques ne se perdent pas."""
+    agent = AnalystAgent(
+        agent_sessions, redis, geolocate=_fixed(GeoPoint("FR", "France", 2.3, 48.8))
+    )
+    [attack] = await _attacks(
+        seed_sessions,
+        agent_sessions,
+        redis,
+        triage,
+        agent,
+        _recon(),
+        service=service,
+        region=None,
+        name="acme-corp",
+    )
+    assert (attack.country_code, attack.origin_lon, attack.origin_lat) == ("FR", 2.3, 48.8)
+    assert attack.target_name == "acme-corp"
+    assert (attack.target_lon, attack.target_lat) == (None, None)
+
+
+@pytest.mark.docker
+@pytest.mark.parametrize("demo", [True, False])
+async def test_an_attack_that_cannot_be_placed_is_signalled_and_counted(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    caplog: pytest.LogCaptureFixture,
+    demo: bool,
+) -> None:
+    """Adresse publique mais aucune position d'origine (base locale absente, adresse inconnue,
+    scénario sans `geo`) : pas de ligne possible, et c'est dit : un WARNING structuré, sans
+    adresse ni nom, et un compteur par raison."""
+    attacks_module.UNPLACED.clear()
+    agent = AnalystAgent(agent_sessions, redis, geolocate=_fixed(None))
+    with caplog.at_level(logging.WARNING, logger="clearsoc.agents.attacks"):
+        found = await _attacks(
+            seed_sessions,
+            agent_sessions,
+            redis,
+            triage,
+            agent,
+            _recon(geo=None),
+            is_demo=demo,
+        )
+    assert found == []
+    assert attacks_module.UNPLACED == {"no-origin-position": 1}
+    [record] = [r for r in caplog.records if r.name == "clearsoc.agents.attacks"]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "Attaque non placée sur la carte : raison=no-origin-position type=scan"
+        " sévérité=critical service=aws total=1"
+    )
+    assert ATTACKER_IP not in record.getMessage()
+
+
+@pytest.mark.docker
+async def test_what_is_not_an_attack_is_never_signalled(
+    seed_sessions: Sessions,
+    agent_sessions: Sessions,
+    redis: aioredis.Redis,
+    triage: TriageAgent,
+    analyst: AnalystAgent,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Adresse privée, simple information ou type inconnu : un filtre, pas une perte."""
+    attacks_module.UNPLACED.clear()
+    with caplog.at_level(logging.WARNING, logger="clearsoc.agents.attacks"):
+        for ev in (_recon("10.1.2.3"), _recon(severity_id=1), detection()):
+            await _attacks(seed_sessions, agent_sessions, redis, triage, analyst, ev)
+    assert attacks_module.UNPLACED == {}
+    assert [r for r in caplog.records if r.name == "clearsoc.agents.attacks"] == []

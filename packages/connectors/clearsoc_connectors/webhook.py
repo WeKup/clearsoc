@@ -283,6 +283,7 @@ async def insert_webhook_source(
     field_mapping: Mapping[str, object] | None = None,
     created_by: uuid.UUID | None = None,
     is_demo: bool = False,
+    region: str | None = None,
 ) -> CreatedWebhookSource:
     """Écrit la source dans la transaction de l'appelant (qui y écrit aussi son journal).
 
@@ -305,6 +306,7 @@ async def insert_webhook_source(
             status=SourceStatus.ONLINE.value,
             field_mapping=mapping.to_json(),
             is_demo=is_demo,
+            region=region,
         )
     )
     return CreatedWebhookSource(source_id=source_id, secret=secret)

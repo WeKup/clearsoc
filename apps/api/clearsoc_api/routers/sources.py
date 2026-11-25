@@ -34,6 +34,7 @@ from clearsoc_connectors.webhook import (
 from clearsoc_db.models import Source
 from clearsoc_db.tenancy import tenant_session
 from clearsoc_shared.enums import OrganizationAction, Service, SourceStatus
+from clearsoc_shared.regions import region_location
 
 from ..deps import (
     CsrfPrincipal,
@@ -85,6 +86,9 @@ class WebhookSourceBody(StrictModel):
     # Source de démonstration (simulateur, 3.4) : fixée ici, jamais modifiable ensuite.
     # Refusée hors mode démo du serveur (`DEMO_MODE`).
     demo: bool = False
+    # Région de la source de démo (celle de son scénario), seulement pour placer la cible sur la
+    # carte des attaques. Refusée hors démo : une source réelle n'a pas de région à déclarer.
+    region: Annotated[str, StringConstraints(min_length=1, max_length=32)] | None = None
 
 
 class GithubSourceBody(StrictModel):
@@ -222,6 +226,8 @@ async def create_source(
         return await _create_aws_source(body, deps, principal)
     if body.demo and not deps.demo_mode:
         raise ApiError(422, "demo_disabled")
+    if body.region is not None and (not body.demo or region_location(body.region) is None):
+        raise invalid_request("body.webhook.region")
     async with mutation(deps, principal.organization_id) as session:
         try:
             created = await insert_webhook_source(
@@ -232,6 +238,7 @@ async def create_source(
                 field_mapping={str(k): v for k, v in (body.fieldMapping or {}).items()},
                 created_by=principal.user_id,
                 is_demo=body.demo,
+                region=body.region,
             )
         except InvalidFieldMapping:
             raise invalid_request("body.fieldMapping") from None

@@ -95,7 +95,11 @@ async def attacks(
                 "ip": str(a.ip),
                 "country": {"name": a.country_name, "code": a.country_code},
                 "origin": [a.origin_lon, a.origin_lat],
-                "target": {"name": a.target_name, "coords": [a.target_lon, a.target_lat]},
+                "target": {
+                    "name": a.target_name,
+                    # Source sans région (GitHub, webhook réel) : pas de position de cible.
+                    "coords": None if a.target_lon is None else [a.target_lon, a.target_lat],
+                },
                 "type": a.attack_type,
                 "label": a.label,
                 "severity": a.severity,

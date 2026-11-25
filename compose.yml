@@ -1,6 +1,6 @@
 # ClearSOC : toute la stack en une commande (étape 3.6). Voir le README, « Docker ».
 #
-#   python scripts/init_env.py                 # une seule fois : secrets dans .env (jamais commité)
+#   uv run python scripts/init_env.py                 # une seule fois : secrets dans .env (jamais commité)
 #   docker compose up -d --build               # http://localhost:3000
 #   docker compose --profile demo up -d --build   # idem + démo « night » ancrée sur la nuit dernière
 #
@@ -44,7 +44,7 @@ services:
     environment:
       POSTGRES_USER: clearsoc
       POSTGRES_DB: clearsoc
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}
     # Jamais de journalisation des requêtes ni de leurs paramètres : le webhook envoie des
     # valeurs de clés en paramètre lié. Ne pas activer pgaudit ni log_parameter.
     command:
@@ -79,7 +79,7 @@ services:
     image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
     user: "999:1000"
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}
     # Le mot de passe passe par un fichier de configuration en mémoire (tmpfs), jamais par la
     # ligne de commande (visible dans la liste des processus). Pas d'éviction : la file
     # d'événements (Streams) ne perd rien en silence. Commandes d'administration désactivées.
@@ -116,10 +116,10 @@ services:
     user: "10001:10001"
     command: ["python", "-m", "clearsoc_db.migrate"]
     environment:
-      DATABASE_ADMIN_URL: postgresql://clearsoc:${DB_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
-      DB_API_PASSWORD: ${DB_API_PASSWORD:?lancez d'abord python scripts/init_env.py}
-      DB_AGENTS_PASSWORD: ${DB_AGENTS_PASSWORD:?lancez d'abord python scripts/init_env.py}
-      DB_MAINTENANCE_PASSWORD: ${DB_MAINTENANCE_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      DATABASE_ADMIN_URL: postgresql://clearsoc:${DB_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@postgres:5432/clearsoc
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}
+      DB_AGENTS_PASSWORD: ${DB_AGENTS_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}
+      DB_MAINTENANCE_PASSWORD: ${DB_MAINTENANCE_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}
     tmpfs:
       - /tmp
     networks: [data]
@@ -137,10 +137,10 @@ services:
     image: clearsoc/api:0.1.0
     user: "10001:10001"
     environment:
-      DATABASE_API_URL: postgresql://clearsoc_api:${DB_API_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
-      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}@redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:?lancez d'abord python scripts/init_env.py}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord python scripts/init_env.py}
+      DATABASE_API_URL: postgresql://clearsoc_api:${DB_API_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@postgres:5432/clearsoc
+      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?lancez d'abord uv run python scripts/init_env.py}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord uv run python scripts/init_env.py}
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
       AUTH_COOKIE_MODE: secure
       # Un seul proxy de confiance sur les deux chemins (edge → api, edge → web → api) :
@@ -174,10 +174,10 @@ services:
     image: clearsoc/agents:0.1.0
     user: "10001:10001"
     environment:
-      DATABASE_AGENTS_URL: postgresql://clearsoc_agents:${DB_AGENTS_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
-      DATABASE_MAINTENANCE_URL: postgresql://clearsoc_maintenance:${DB_MAINTENANCE_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
-      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}@redis:6379/0
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord python scripts/init_env.py}
+      DATABASE_AGENTS_URL: postgresql://clearsoc_agents:${DB_AGENTS_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@postgres:5432/clearsoc
+      DATABASE_MAINTENANCE_URL: postgresql://clearsoc_maintenance:${DB_MAINTENANCE_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@postgres:5432/clearsoc
+      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@redis:6379/0
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord uv run python scripts/init_env.py}
       # Base DB-IP Lite téléchargée à la construction de l'image (jamais au démarrage).
       GEOIP_DATABASE: /app/data/geoip/dbip-city-lite.mmdb
       LLM_PROVIDER: template
@@ -277,10 +277,10 @@ services:
     user: "10001:10001"
     profiles: [demo]
     environment:
-      DATABASE_API_URL: postgresql://clearsoc_api:${DB_API_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
-      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}@redis:6379/0
-      JWT_SECRET: ${JWT_SECRET:?lancez d'abord python scripts/init_env.py}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord python scripts/init_env.py}
+      DATABASE_API_URL: postgresql://clearsoc_api:${DB_API_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@postgres:5432/clearsoc
+      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?lancez d'abord uv run python scripts/init_env.py}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord uv run python scripts/init_env.py}
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
       AUTH_COOKIE_MODE: secure
       TRUSTED_PROXY_HOPS: "0"
@@ -315,10 +315,10 @@ services:
       - last-night
       - --reset
     environment:
-      CLEARSOC_DEMO_PASSWORD: ${CLEARSOC_DEMO_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      CLEARSOC_DEMO_PASSWORD: ${CLEARSOC_DEMO_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}
       CLEARSOC_API_URL: http://api-demo:8000
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
-      DATABASE_MAINTENANCE_URL: postgresql://clearsoc_maintenance:${DB_MAINTENANCE_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+      DATABASE_MAINTENANCE_URL: postgresql://clearsoc_maintenance:${DB_MAINTENANCE_PASSWORD:?lancez d'abord uv run python scripts/init_env.py}@postgres:5432/clearsoc
     tmpfs:
       - /tmp
     networks: [data]

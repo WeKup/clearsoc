@@ -275,3 +275,41 @@ def test_no_warning_without_demo_mode(
     with caplog.at_level(logging.WARNING):
         make_app()
     assert not [r for r in caplog.records if "DEMO_MODE" in r.getMessage()]
+
+
+async def _region(seed: Sessions, source_id: str) -> str | None:
+    async with seed() as session:
+        value = (
+            await session.execute(
+                text("SELECT region FROM sources WHERE id = :id"), {"id": source_id}
+            )
+        ).scalar_one()
+    return None if value is None else str(value)
+
+
+async def test_a_demo_source_keeps_the_region_of_its_scenario(
+    demo_client: httpx.AsyncClient, seed_sessions: Sessions
+) -> None:
+    """Sans région, la cible d'une attaque n'a pas de position et la carte reste vide (3.7)."""
+    response = await _create(demo_client, demo=True, region="eu-west-3")
+    assert response.status_code == 201, response.text
+    assert await _region(seed_sessions, response.json()["source"]["id"]) == "eu-west-3"
+
+
+@pytest.mark.parametrize("region", ["eu-west-3", "mars-1", ""])
+async def test_a_real_source_cannot_declare_a_region(
+    demo_client: httpx.AsyncClient, real_client: httpx.AsyncClient, region: str
+) -> None:
+    # Hors démo (flag absent) comme sur un serveur sans DEMO_MODE : refusée, rien n'est créé.
+    for client in (demo_client, real_client):
+        response = await _create(client, region=region)
+        assert response.status_code == 422, response.text
+        assert "mars" not in response.text
+
+
+@pytest.mark.parametrize("region", ["mars-1", "eu-west-3; DROP TABLE sources", " "])
+async def test_a_demo_source_region_must_be_in_the_static_table(
+    demo_client: httpx.AsyncClient, region: str
+) -> None:
+    response = await _create(demo_client, demo=True, region=region)
+    assert response.status_code == 422, response.text

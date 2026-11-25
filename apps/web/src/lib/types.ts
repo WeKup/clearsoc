@@ -275,7 +275,8 @@ export interface ApiAttack {
     code: string;
   };
   origin: ApiLonLat;
-  target: { name: string; coords: ApiLonLat };
+  /** `coords` est `null` pour une source sans région (GitHub, webhook réel) : point sans ligne. */
+  target: { name: string; coords: ApiLonLat | null };
   type: ApiAttackType;
   label: string;
   severity: "critical" | "warning";
