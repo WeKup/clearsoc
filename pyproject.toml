@@ -55,7 +55,7 @@ select = [
 known-first-party = [
   "clearsoc_shared", "clearsoc_db", "clearsoc_queue", "clearsoc_connectors",
   "clearsoc_api", "clearsoc_agents", "scripts", "infra_types", "db_factories", "queue_support", "connectors_support", "github_support", "aws_support", "api_support", "auth_support", "world",
-  "agents_support", "templates_support",
+  "agents_support", "templates_support", "deploy_support",
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -101,13 +101,13 @@ testpaths = ["tests", "packages", "apps/api", "apps/agents"]
 # Helpers de test importables par nom (préfixés par paquet pour éviter les collisions).
 pythonpath = [
   ".", "packages/db/tests", "packages/queue/tests", "packages/connectors/tests", "apps/api/tests",
-  "apps/agents/tests",
+  "apps/agents/tests", "tests/deploy",
 ]
 # importlib : plusieurs dossiers tests/ peuvent contenir des fichiers de même nom.
 addopts = [
   "--import-mode=importlib",
   "--strict-markers",
-  "-m", "not timing and not live_github and not live_aws",
+  "-m", "not timing and not live_github and not live_aws and not stack",
 ]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
@@ -116,6 +116,7 @@ markers = [
   "timing: mesures de temps de réponse, sensibles à la charge de la machine (lancer avec -m timing)",
   "live_github: appelle la vraie API GitHub avec GITHUB_TOKEN (lancer avec -m live_github)",
   "live_aws: appelle la vraie API AWS (lancer avec -m live_aws)",
+  "stack: construit et démarre toute la stack Docker (compose.yml) ; lancer avec -m stack",
 ]
 filterwarnings = ["error"]
 
@@ -131,7 +132,9 @@ dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.4.1.post1",
+    "pyyaml>=6.0.3",
     "ruff>=0.17.3",
     "syrupy>=6.1.1",
     "testcontainers[postgres,redis]>=4.15.0",
+    "types-pyyaml>=6.0",
 ]

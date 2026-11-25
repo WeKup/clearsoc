@@ -11,12 +11,27 @@ import { NextResponse, type NextRequest } from "next/server";
  *    Le cookie de refresh est limité au chemin `/api/v1/auth/refresh` : le proxy ne le voit
  *    jamais et ne peut pas rafraîchir lui-même, c'est la page `/resume` qui le fait.
  *
+ * 4. Derrière HTTPS (`CLEARSOC_HTTPS=1`, lu à l'exécution) : HSTS sur toutes les réponses et
+ *    `upgrade-insecure-requests` dans la CSP. Désactivés par défaut : en http local, ils
+ *    feraient passer le navigateur en https sur localhost.
+ *
  * Le proxy ne vérifie pas le jeton : c'est l'API qui décide (un jeton invalide y donne 401).
  */
 
 const ACCESS_COOKIE = "__Host-clearsoc_access";
 const CSRF_COOKIE = "__Host-clearsoc_csrf";
 const PUBLIC_PAGES = new Set(["/login", "/register", "/resume"]);
+const HSTS = "max-age=31536000; includeSubDomains";
+
+/** Seule la valeur exacte `1` active les en-têtes HTTPS. */
+function httpsEnabled(): boolean {
+  return process.env.CLEARSOC_HTTPS === "1";
+}
+
+function withTransportSecurity(response: NextResponse, https: boolean): NextResponse {
+  if (https) response.headers.set("Strict-Transport-Security", HSTS);
+  return response;
+}
 
 /** Chemin normalisé comme le lirait le serveur d'en face (décodé, sans `//` ni `..`). */
 function normalizedPath(pathname: string): string {
@@ -44,7 +59,7 @@ function nonce(): string {
   return btoa(String.fromCharCode(...bytes));
 }
 
-export function contentSecurityPolicy(value: string, dev: boolean): string {
+export function contentSecurityPolicy(value: string, dev: boolean, https = false): string {
   return [
     "default-src 'self'",
     // 'strict-dynamic' : seuls les scripts signés (et ceux qu'ils chargent) s'exécutent.
@@ -61,26 +76,30 @@ export function contentSecurityPolicy(value: string, dev: boolean): string {
     "frame-src 'none'",
     "worker-src 'self'",
     "manifest-src 'self'",
+    ...(https ? ["upgrade-insecure-requests"] : []),
   ].join("; ");
 }
 
 export function proxy(request: NextRequest): NextResponse {
   const { pathname, search } = request.nextUrl;
+  const https = httpsEnabled();
 
   if (isWebhookPath(pathname)) {
-    return NextResponse.json({ error: "not_found" }, { status: 404 });
+    return withTransportSecurity(NextResponse.json({ error: "not_found" }, { status: 404 }), https);
   }
-  if (normalizedPath(pathname).startsWith("/api/")) return NextResponse.next();
+  if (normalizedPath(pathname).startsWith("/api/")) {
+    return withTransportSecurity(NextResponse.next(), https);
+  }
 
   const value = nonce();
-  const csp = contentSecurityPolicy(value, process.env.NODE_ENV === "development");
+  const csp = contentSecurityPolicy(value, process.env.NODE_ENV === "development", https);
 
   if (!PUBLIC_PAGES.has(pathname) && !request.cookies.has(ACCESS_COOKIE)) {
     const target = new URL(request.cookies.has(CSRF_COOKIE) ? "/resume" : "/login", request.url);
     target.searchParams.set("next", `${pathname}${search}`);
     const response = NextResponse.redirect(target);
     response.headers.set("Content-Security-Policy", csp);
-    return response;
+    return withTransportSecurity(response, https);
   }
 
   const headers = new Headers(request.headers);
@@ -90,7 +109,7 @@ export function proxy(request: NextRequest): NextResponse {
   headers.set("x-clearsoc-path", `${pathname}${search}`);
   const response = NextResponse.next({ request: { headers } });
   response.headers.set("Content-Security-Policy", csp);
-  return response;
+  return withTransportSecurity(response, https);
 }
 
 export const config = {

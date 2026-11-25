@@ -185,3 +185,25 @@ def test_llm_provider_defaults_to_template_and_refuses_unavailable_ones() -> Non
     for name in ("gemini", "anthropic", "ollama"):
         with pytest.raises(SettingsError, match="LLM_PROVIDER"):
             AgentSettings.from_env({**ENV, "LLM_PROVIDER": name})
+
+
+async def test_every_job_reports_its_work_to_the_heartbeat() -> None:
+    from clearsoc_agents.heartbeat import Heartbeat
+
+    settings = AgentSettings.from_env(
+        {**ENV, "DATABASE_MAINTENANCE_URL": "postgresql://clearsoc_maintenance:y@db:5432/clearsoc"}
+    )
+    beat = Heartbeat(max_busy=60)
+    jobs, closers = build_jobs(settings, heartbeat=beat)
+    try:
+        names = [s.name for s in jobs]
+        assert names == ["triage", "analyst", "poller", "maintenance", "pulsation"]
+        for job in jobs[:-1]:
+            component = getattr(job.run, "__self__", None)
+            assert component is not None, job.name
+            with component.activity():
+                assert beat.busy() == [job.name]
+            assert beat.busy() == []
+    finally:
+        for close in closers:
+            await close()

@@ -35,6 +35,9 @@ const nextConfig = {
   // Pas de fichier AGENTS.md généré par `next dev` (option ajoutée en 16.3).
   agentRules: false,
   poweredByHeader: false,
+  // Image Docker seulement (apps/web/Dockerfile) : serveur autonome, sans node_modules complet.
+  // `next start` (développement, e2e) reste inchangé.
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
 
   async rewrites() {
     const upstream = apiUpstream();

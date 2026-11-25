@@ -3,7 +3,120 @@
 Plateforme SOC cloud-native pour petites équipes tech. Le produit, l'identité visuelle et les règles de travail sont dans
 `CLAUDE.md`. Le front est décrit dans `spec.md`, et la Phase 1 (backend) dans `docs/phase1/`.
 
-> Lancement complet (`docker compose up`) : à venir, étape 3.6.
+## Docker : tout ClearSOC en une commande
+
+Prérequis : Docker Desktop (Compose v2) et Python 3.12 pour le script de premier lancement.
+
+```bash
+python scripts/init_env.py        # UNE fois : génère tous les secrets dans .env (jamais commité)
+docker compose up -d --build      # http://localhost:3000 → créer un compte sur /register
+```
+
+**Démo** (scénario `night` placé dans la nuit dernière) :
+
+```bash
+docker compose --profile demo up -d --build
+docker compose logs -f simulate     # avancement ; « Terminé » quand tout est envoyé
+```
+
+**Voir la démo dans l'interface**
+
+1. Ouvrir **http://localhost:3000** et **pas** `http://127.0.0.1:3000`. L'API compare l'origine
+   de chaque requête à `APP_ORIGIN` : depuis 127.0.0.1, la connexion est refusée.
+2. Se connecter avec le compte de démo, que le simulateur crée lui-même :
+   - identifiant : `demo@clearsoc.example` ;
+   - mot de passe : la valeur de `CLEARSOC_DEMO_PASSWORD` dans **votre** fichier `.env`, à la
+     racine du dépôt. `scripts/init_env.py` l'a générée au premier lancement ; elle n'est écrite
+     nulle part ailleurs et n'est jamais commitée. Pour l'afficher :
+     `grep CLEARSOC_DEMO_PASSWORD .env` (PowerShell : `Select-String CLEARSOC_DEMO_PASSWORD .env`).
+3. Le tableau de bord se remplit au fil de l'envoi. La démo `night` met **environ 4 min 30** à
+   être complète : le simulateur respecte la limite de débit du webhook (300 événements par
+   minute et par IP). À la fin, « Pendant que tu dormais » affiche **2 critiques et 5 à
+   vérifier**, sur la nuit dernière (23h → 8h, heure de Paris).
+
+Rejouer, ou jouer un autre scénario (le compte de démo est remis à zéro, `--reset`) :
+
+```bash
+docker compose --profile demo run --rm simulate
+docker compose --profile demo run --rm simulate python -m scripts.simulate quiet --anchor last-night --reset
+```
+
+Le mode démo n'existe que dans le profil `demo`, sur une API à part (`api-demo`) que seul le
+simulateur peut joindre : le front parle toujours à l'API normale, jamais en mode démo. Revenir au
+lancement normal : `docker compose --profile demo down`, puis `docker compose up -d`.
+
+### Ce qui tourne
+
+| Service | Rôle | Réseaux | Mémoire max |
+|---|---|---|---|
+| `edge` | point d'entrée nginx, **seul port publié** (`127.0.0.1:3000`) | public, app | 48 Mo |
+| `web` | front Next.js (serveur autonome) | app | 320 Mo |
+| `api` | API FastAPI, rôle `clearsoc_api` | app, data | 320 Mo |
+| `agents` | Triage, Analyst, poller, purge ; rôle `clearsoc_agents` | data, egress | 384 Mo |
+| `postgres` | PostgreSQL 16 + pgvector, aucun port publié | data | 512 Mo |
+| `redis` | Redis 7 avec mot de passe, aucun port publié | data | 192 Mo |
+| `migrate` | ponctuel : migrations puis activation des rôles (seul à avoir l'URL d'administration) | data | 192 Mo |
+| `api-demo`, `simulate` | profil `demo` seulement | data | 256 + 192 Mo |
+
+`data` et `app` sont des réseaux internes, sans accès à l'extérieur. Seuls les agents sortent, vers
+GitHub et AWS (`egress`). Chaque conteneur tourne sans root, sans aucune capacité Linux, avec
+`no-new-privileges` et un système de fichiers en lecture seule, et ne reçoit que ses propres
+variables (vérifié par `tests/deploy/`).
+
+**Agents bloqués** : les agents n'ont pas de port, ils écrivent une **pulsation** (fichier dans
+`/tmp`) tant que chaque job progresse. Un job bloqué sans planter (appel réseau ou base qui ne
+répond plus pendant 15 min), ou une boucle figée, arrête la pulsation : le conteneur passe
+`unhealthy`, et le chien de garde termine le processus au bout de 60 s. Docker le relance, car
+il ne redémarre pas de lui-même un conteneur seulement `unhealthy`.
+
+**Mémoire mesurée** (`docker stats`, Docker Desktop sous Windows, après la démo `night` et le
+parcours des écrans) : **≈ 400 Mo** pour toute la stack, démo comprise (api 103, api-demo 102,
+agents 74, postgres 64, web 49, redis 4, edge 2). Plafond total des limites : 2,4 Go.
+
+### Chemins et adresse du client
+
+- `http://localhost:3000/api/v1/ingest/webhook/<id>` : edge l'envoie **directement à l'API**. Le
+  webhook ne passe jamais par le front. C'est l'URL qu'affiche le formulaire de source webhook
+  (`WEBHOOK_BASE_URL`).
+- Tout le reste va au front, qui réécrit `/api/v1/<liste blanche>` vers l'API.
+- edge **remplace** `X-Forwarded-For` par l'adresse de son pair. Le débit et le verrouillage voient
+  donc la vraie adresse du client sur les deux chemins, et un en-tête falsifié ne contourne rien
+  (`TRUSTED_PROXY_HOPS=1`, vérifié par le test de fumée). Sous Docker Desktop, cette adresse est
+  celle de la passerelle Docker de l'hôte (par exemple 172.x.0.1).
+- Ouvrir l'application par `http://localhost:3000`, **pas** `127.0.0.1` : l'API compare l'en-tête
+  `Origin` à `APP_ORIGIN`. Autre port : mettre `CLEARSOC_PORT=3100` et
+  `APP_ORIGIN=http://localhost:3100` dans `.env`.
+
+### HTTP local et HTTPS
+
+En local, le front est servi en **http** : les cookies `__Host-` / `Secure` sont acceptés sur
+`http://localhost` par Chrome et Firefox (pas par Safari). HSTS et `upgrade-insecure-requests`
+sont **désactivés**, sinon le navigateur basculerait localhost en https. Pour un déploiement en
+HTTPS : `CLEARSOC_HTTPS=1` (HSTS sur toutes les réponses, `upgrade-insecure-requests` dans la CSP)
+et `APP_ORIGIN=https://…` dans `.env`. Le TLS se termine dans edge, ce qui garde un seul proxy de
+confiance. Cette configuration TLS n'est pas fournie en Phase 1.
+
+### Secrets, données, mises à jour
+
+- `.env` est créé une seule fois, et `init_env.py` refuse de l'écraser. À chaque `up`, `migrate`
+  réapplique les mots de passe des rôles depuis `.env`. Changer `JWT_SECRET` déconnecte tout le
+  monde. `ENCRYPTION_KEY` se fait tourner en mettant la nouvelle clé en premier, séparée de
+  l'ancienne par une virgule. `DB_PASSWORD` n'est lu qu'à la création du volume.
+- Les données sont dans les volumes `postgres-data` et `redis-data`. `docker compose down -v`
+  **efface tout**.
+- La base de géolocalisation est **dans l'image des agents**, téléchargée pendant la construction,
+  jamais au démarrage (ClearSOC démarre sans réseau). Pour la mettre à jour :
+  `docker compose build --build-arg GEOIP_REFRESH=2026-12 agents`, puis `docker compose up -d`.
+  Attribution : « IP Geolocation by DB-IP », CC BY 4.0 (`NOTICE.md` dans l'image).
+- PostgreSQL ne journalise ni les requêtes ni leurs paramètres. Ne pas activer pgaudit ni
+  `log_parameter` : le webhook envoie des valeurs de clés en paramètre lié.
+
+### Vérifier
+
+```bash
+uv run pytest tests/deploy                              # configuration (sans Docker, sauf le contexte de build)
+uv run pytest tests/deploy/test_stack.py -m stack -s    # test de fumée : stack complète, démo, IP, mémoire (≈ 10 min)
+```
 
 ## Prérequis
 
@@ -64,17 +177,17 @@ Europe/Paris par défaut) : `night` donne 2 incidents critiques et 5 à surveill
 - **Rejouer** : sans `--reset`, le simulateur refuse de rejouer si des incidents existent déjà
   (il les doublerait). `--reset` supprime uniquement les sources et incidents **de démo** du
   compte, jamais une donnée réelle ; il demande `DATABASE_MAINTENANCE_URL` (rôle de maintenance)
-  et remet les numéros d'incident à 1000, pour retrouver les mêmes textes. Dans le conteneur des
-  agents : `docker compose exec agents python -m scripts.simulate night --reset`.
+  et remet les numéros d'incident à 1000, pour retrouver les mêmes textes. Sous Docker :
+  `docker compose --profile demo run --rm simulate` (voir « Docker »).
 - **Ancrage** : `--anchor now` (défaut de la commande) recale les heures pour que la fin du
   scénario tombe sur « maintenant » ; `--anchor last-night` les place dans la dernière nuit
   écoulée (23h → 8h, fuseau du compte, `--timezone`), à 8h moins 30 minutes pour la fin du
   scénario. Les écarts entre événements sont conservés. Seule l'heure de l'**événement** est dans
   le passé : la signature et l'horodatage du webhook restent ceux de l'envoi (fenêtre de ±5
   minutes inchangée). Le widget compte un incident si l'heure de son événement OU celle de sa réception tombe dans la nuit (une fois) ; une heure d'événement dans le futur est ramenée à la réception.
-- **Rythme** : `--speed N` divise les attentes entre deux envois ; `--speed N` divise les
-  Sur une limite de débit (429), le simulateur attend et renvoie : les
-  limites ne sont jamais relevées pour lui.
+- **Rythme** : `--speed N` divise les attentes entre deux envois (3 600 par défaut). Sur une
+  limite de débit (429), le simulateur attend et renvoie : les limites ne sont jamais relevées
+  pour lui.
 - **Compte dédié** : utilisez-le pour la démo uniquement. Les sources de démo sont marquées à la
   création (`is_demo`), un drapeau que rien ne peut modifier ensuite.
 - Variables : `CLEARSOC_DEMO_PASSWORD` (obligatoire), `CLEARSOC_DEMO_EMAIL`, `CLEARSOC_API_URL`

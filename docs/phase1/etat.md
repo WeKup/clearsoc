@@ -1,6 +1,6 @@
 # ClearSOC — Phase 1 — État (à lire à la place du plan et de la spec)
 
-> Mis à jour le 2026-11-24, étape 3.5 terminée (A, B, C ; rien commité). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
+> Mis à jour le 2026-11-25, étape 3.6 terminée (Docker ; rien commité). Détails et preuves : `decisions.md` (qui l'emporte sur la spec et le plan). Contrat des connecteurs : `docs/connector-template.md`.
 
 ## Où on en est
 
@@ -18,7 +18,9 @@ Faite aussi : **3.4** simulateur (`python -m scripts.simulate <scénario> [--spe
 
 En cours : **3.5** front. **Partie A faite** (client API, auth, sécurité ; détails : decisions.md, « Étape 3.5 — Partie A ») : `lib/api/` (`client.ts` navigateur, `server.ts` écrans serveur, `refresh.ts` refresh sérialisé Web Locks + repli BroadcastChannel, `csrf.ts` seul lecteur de cookie), `src/proxy.ts` (CSP à nonce, webhook en 404, `/login` ou `/resume`), réécritures en liste blanche dans `next.config.mjs`, groupes `app/(app)` et `app/(auth)` (`/login`, `/register`, `/resume`). Tests front : `npm test` dans `apps/web` (Vitest, 115 verts) ; bout en bout contre la vraie API : `e2e/live/` (`npx playwright test -c playwright.live.config.ts`, 7 verts, stack démarrée à part). Rien n'est commité. **3.5 FAITE (A, B, C), rien n'est commité** : client API et sécurité (A), écrans branchés et Next 16.4.5 (B), temps réel SSE, `--anchor last-night`, `npm audit` à 0 (C). Détails : decisions.md, « Étape 3.5 — Parties A, B, C ». Tests front : `npm test` dans `apps/web` (155) ; bout en bout contre la vraie API : `e2e/live/` (`npx playwright test -c playwright.live.config.ts`, 19). **Écran visuel : les anciens tests `e2e/visual` et `e2e/dev` sont en attente de la 3.7** (`test.fixme`, références conservées) : la 3.7 reconstruira la référence sur le scénario `night` avec une horloge figée.
 
-Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
+Faite aussi : **3.6 Docker** (rien commité ; détails : decisions.md, « Étape 3.6 ») : `python scripts/init_env.py` puis `docker compose up -d --build` (http://localhost:3000) ; démo : `docker compose --profile demo up -d --build`. Tests de configuration : `uv run pytest tests/deploy` ; test de fumée sous Docker : `uv run pytest tests/deploy/test_stack.py -m stack -s` (10 verts). Suite : 2 230 tests verts, 4 xfail, 14 désélectionnés (`live_*`, `timing`, `stack`) ; front : 161.
+
+Reste : 3.7 e2e (dont la nouvelle référence visuelle). **La Phase 1 s'arrête à 3.7** : 3.8 (Gemini) est supprimée, `LLMProvider` reste tel quel (`gemini.py` et `anthropic.py` lèvent `NotImplementedError`).
 
 ## Décisions qui comptent pour la suite
 
@@ -85,14 +87,14 @@ Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phas
   - base : `GEOIP_DATABASE` (défaut `data/geoip/dbip-city-lite.mmdb`, hors git), installée par `uv run python -m scripts.refresh_geoip` (seul appel réseau, à la main), **agents à redémarrer après une mise à jour** ; absente = produit fonctionnel, attaques sans position ;
   - IP non publiques (privées, bouclage, lien local, CGNAT, multicast, RFC 5737) : aucun pays, base non interrogée ;
   - licence CC BY 4.0 : « IP Geolocation by DB-IP » en pied de la carte, `docs/NOTICE.md`, README. **Reprendre l'attribution quand le front lira l'API (3.5).**
-- **3.6 Docker, condition venue de 3.3** : la base DB-IP Lite est téléchargée **pendant la construction de l'image** par `uv run python -m scripts.refresh_geoip` (mêmes vérifications), **jamais au démarrage** : ClearSOC démarre sans réseau. Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et la désigner par `GEOIP_DATABASE`.
-- **3.6 Docker, exploitation** : ne pas activer `pgaudit.log_parameter` ni une journalisation des paramètres : le webhook envoie des valeurs de clés en paramètre lié (les réglages `log_parameter_max_length` du rôle de l'API sont à 0).
+- **3.6 Docker, condition venue de 3.3** : la base DB-IP Lite est téléchargée **pendant la construction de l'image** par `uv run python -m scripts.refresh_geoip` (mêmes vérifications), **jamais au démarrage** : ClearSOC démarre sans réseau. Mise à jour : reconstruire l'image, ou monter une base plus récente dans un volume et la désigner par `GEOIP_DATABASE`. **Fait en 3.6** (`--build-arg GEOIP_REFRESH=…`).
+- **3.6 Docker, exploitation** : ne pas activer `pgaudit.log_parameter` ni une journalisation des paramètres : le webhook envoie des valeurs de clés en paramètre lié (les réglages `log_parameter_max_length` du rôle de l'API sont à 0). **Fait en 3.6** (et réglé aussi au niveau du serveur).
 - **3.5 front, fait en partie A** :
   - le front ne lit que `__Host-clearsoc_csrf` ; aucun stockage navigateur (ESLint + test d'architecture) ; `react/no-danger` en erreur ;
   - pas de refresh dans le proxy (le cookie de refresh ne lui est jamais envoyé) : `/resume` rafraîchit depuis le navigateur ;
   - toutes les pages sont rendues à la demande (nonce de CSP) ; `style-src 'unsafe-inline'` assumé ;
   - écrans serveur : `serverGet` (cookie d'accès seul, 401 → `/resume`, 404 → page 404) ; navigateur : `api` de `lib/api/browser.ts`.
-- **3.6 Docker, conditions venues de 3.5 A** : `API_INTERNAL_URL` fixé **au `next build`** (réécritures figées dans le build) et à l'exécution ; `APP_ORIGIN` = origine publique du front ; `TRUSTED_PROXY_HOPS=1` ; webhook exposé hors de Next ; en HTTPS, ajouter `upgrade-insecure-requests` et HSTS.
+- **3.6 Docker, conditions venues de 3.5 A** : `API_INTERNAL_URL` fixé **au `next build`** (réécritures figées dans le build) et à l'exécution ; `APP_ORIGIN` = origine publique du front ; `TRUSTED_PROXY_HOPS=1` ; webhook exposé hors de Next ; en HTTPS, ajouter `upgrade-insecure-requests` et HSTS. **Fait en 3.6**, avec une correction : `TRUSTED_PROXY_HOPS=1` n'est sûr que parce qu'edge remplace `X-Forwarded-For` (Next le recopie).
 - **3.5 front, à regarder** : les **8 vulnérabilités moyennes** de `npm audit` (`apps/web`, paquet `next` signalé) : dépendance de développement ou d'exécution, correctif disponible ou non.
 - **3.4 simulateur, fait** (détails : decisions.md, « Étape 3.4 ») :
   - **client** : API publique + webhook signé, jamais la base (sauf `--reset`, rôle de maintenance) ; ne contourne aucune protection (429 = il attend, 401 = il s'arrête) ;
@@ -103,7 +105,7 @@ Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phas
   - `night` = 2 critiques / 5 warnings, `exposed-key` = 1 critique, `quiet` = 0 incident (vérifié de bout en bout : `apps/api/tests/test_simulator_e2e.py`) ;
   - **empreinte de credential d'un webhook : calculée côté serveur** (`credential_guard.protect_payload` + fonction SQL `webhook_protect_credential`, sel de l'organisation, `clearsoc_api` ne le lit jamais), toute empreinte reçue est supprimée, aucune valeur complète stockée (`raw_events` comprise) ; le simulateur envoie les valeurs complètes et ne calcule rien ;
   - `ApiSource.demo?: true` exposé (le front l'affichera en 3.5) ;
-  - **3.6 Docker** : **la configuration hors démo ne doit JAMAIS activer `DEMO_MODE`** (l'API écrit un WARNING au démarrage quand il l'est) ; `DEMO_MODE=1` pour l'API de la démo seulement, `DATABASE_MAINTENANCE_URL` dans le conteneur des agents (`--reset`), `CLEARSOC_DEMO_PASSWORD` dans l'environnement de l'exécution du simulateur ; **3.5 front** : `ApiSource` n'a pas de champ `demo` (contrat inchangé).
+  - **3.6 Docker** : **la configuration hors démo ne doit JAMAIS activer `DEMO_MODE`** (l'API écrit un WARNING au démarrage quand il l'est) ; `DEMO_MODE=1` pour l'API de la démo seulement, `DATABASE_MAINTENANCE_URL` dans le conteneur des agents (`--reset`), `CLEARSOC_DEMO_PASSWORD` dans l'environnement de l'exécution du simulateur (**fait en 3.6** : service `simulate` à part, qui a lui-même `DATABASE_MAINTENANCE_URL`) ; **3.5 front** : `ApiSource` n'a pas de champ `demo` (contrat inchangé).
 - **LLM (ex-3.8, hors Phase 1)** : `TextGenerator` (repli, disjoncteur, politique `allowed`) et `masking.py` sont prêts et testés ; `gemini.py` lève `NotImplementedError` et `LLM_PROVIDER=gemini` est refusé au démarrage. Les textes restent ceux des templates.
 - **3.4 simulateur, condition venue de 3.1, remplacée** : le simulateur charge avec `protect=False` et envoie la valeur complète ; c'est le serveur qui la masque et calcule l'empreinte (voir 3.4). `load_scenario(name)` (aperçu, golden) garde `protect=True` avec `OFFLINE_SALT`.
 - **3.5 front, conditions venues de 3.1** :
@@ -113,6 +115,19 @@ Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phas
   - formulaire AWS : identifiant de clé, secret, région (liste fermée), lien vers la politique IAM minimale ; jamais de champ d'URL ;
   - lien proxy : `trust_env=False` (proxy d'entreprise ignoré) est une limite assumée, à dire dans l'aide du formulaire.
 
+- **3.6 Docker, fait** (détails : decisions.md, « Étape 3.6 ») :
+  - `compose.yml` à la racine (D-21), Dockerfiles dans `apps/{api,agents,web,edge}` ; images de base épinglées par version ET digest ;
+  - **edge** (nginx) : seul port publié (`127.0.0.1:3000`) ; `/api/v1/ingest/webhook/<id>` → API directement, le reste → web ; il **remplace** `X-Forwarded-For` (`$remote_addr`) → `TRUSTED_PROXY_HOPS=1` exact sur les deux chemins ;
+  - `migrate` seul à recevoir `DATABASE_ADMIN_URL` ; chaque conteneur ne reçoit que ses variables (`tests/deploy/deploy_support.py` : `VARIABLE_RECIPIENTS`, `SECRET_RECIPIENTS`, vérifiés aussi dans les conteneurs) ;
+  - secrets dans `.env` (`scripts/init_env.py`, jamais écrasé, jamais commité), compose exige chacun (`:?`) ;
+  - démo : profil `demo` = `api-demo` (`DEMO_MODE=1`, joignable par le seul simulateur) + `simulate` (ponctuel, `night --anchor last-night --reset`) ;
+  - `CLEARSOC_HTTPS=1` : HSTS + `upgrade-insecure-requests` (désactivés par défaut).
+  - agents : pulsation (`clearsoc_agents/heartbeat.py`) ; un job qui travaille depuis plus de 15 min ou une boucle figée → plus de pulsation → `unhealthy` puis fin du processus par le chien de garde (60 s) et relance par Docker. Un nouveau job du runner doit signaler ses phases de travail (`activity=heartbeat.activity(nom)`), sinon il n'est pas surveillé.
+- **3.7 e2e, conditions venues de 3.6** :
+  - **décision de Maxime** : les e2e visent la stack Docker ; `e2e/live` reste pour le développement rapide ;
+  - viser la stack Docker (`clearsoc-smoke` dans `test_stack.py` montre comment : projet séparé, port 3390, `.env` temporaire) ou la stack locale de `e2e/live` ; la démo est `docker compose --profile demo run --rm simulate` ;
+  - un test qui enchaîne beaucoup de connexions depuis l'hôte atteint la limite par IP (30 par minute) : tous les navigateurs de l'hôte ont la même adresse vue par l'API (passerelle Docker).
+
 ## Pièges connus
 
 - **Variantes de texte liées au numéro d'incident** : deux lancements du simulateur ne donnent les mêmes textes que si les numéros sont les mêmes : `--reset` remet le compteur à 1000 (seulement si l'organisation n'a plus aucun incident).
@@ -120,7 +135,7 @@ Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phas
 - **KEV** : instantané local (`llm/data/cisa_kev.json`, 2026.11.06). Le rafraîchir (`python -m scripts.refresh_kev`) peut changer les golden : c'est voulu, relire le diff.
 - **Golden** : après une modification voulue d'un template, `--snapshot-update` puis relire le diff et l'aperçu.
 - **Échappements sous Windows** : écrire les espaces insécables en ` ` dans le code ; un caractère invisible littéral fait échouer le test d'architecture (Trojan Source).
-- **Derrière le proxy Next** (3.5/3.6) : mettre `TRUSTED_PROXY_HOPS=1`, sinon débit et verrouillage voient l'IP du proxy (jamais plus que le nombre réel de proxys).
+- **`X-Forwarded-For` et Next (corrigé en 3.6)** : Next RECOPIE l'en-tête du client lors d'une réécriture (il n'en pose un que s'il est absent). Next seul devant l'API : `TRUSTED_PROXY_HOPS=0`, sinon le client choisit son IP. Sous Docker, edge remplace l'en-tête : 1.
 - **FastAPI 0.162** : `app.routes` ne liste plus les routes des routeurs inclus (`_IncludedRouter`) ; parcourir avec `fastapi.routing.iter_route_contexts`.
 - **Échappements** : un `\u202e` écrit dans un fichier peut devenir le caractère lui-même selon l'outil d'écriture ; relancer `test_architecture.py` (caractères cachés) après avoir écrit des tests Unicode.
 - **Exceptions** : `UnexpectedErrors` (middleware) les transforme en 500 sans détail ; ne jamais journaliser le message d'une exception, seulement son type.
@@ -140,6 +155,10 @@ Reste : 3.6 Docker · 3.7 e2e (dont la nouvelle référence visuelle). **La Phas
 - **botocore** : `max_attempts` compte les reprises (2 tentatives pour 1) ; écrire `total_max_attempts`. En DEBUG, botocore journalise l'en-tête `Authorization` (identifiant de clé complet).
 - **`next build` et l'avis de sécurité de Next** : le build s'arrête une fois sur deux sur un avis (next ≤ 16.4.4) ; relancer. Correctif en partie C.
 - **Captures Playwright depuis la 3.5** : les écrans exigent une session et de vraies données ; les tests `e2e/visual` et `e2e/dev` sont `test.fixme` jusqu'à la 3.7 (références `map` mises à jour en 3.5 B, les autres conservées telles quelles).
-- **Démo** : `uv run python -m scripts.simulate night --anchor last-night --reset` (widget : 2 critiques, 5 alertes). Le widget compte un incident si `first_seen` (événement) OU `created_at` (réception) tombe dans la nuit ; heure future ramenée à la réception à l ingestion. `WEBHOOK_BASE_URL` (front, serveur) = origine publique de l'API pour afficher l'URL du webhook : à régler en 3.6.
+- **Démo** : `uv run python -m scripts.simulate night --anchor last-night --reset` (widget : 2 critiques, 5 alertes). Le widget compte un incident si `first_seen` (événement) OU `created_at` (réception) tombe dans la nuit ; heure future ramenée à la réception à l ingestion. `WEBHOOK_BASE_URL` (front, serveur) = origine publique du webhook : sous Docker, `APP_ORIGIN` (edge sert le webhook sur la même origine).
 - **Stack locale pour `e2e/live`** : Postgres (`pgvector/pgvector:pg16`) et Redis en conteneurs liés à 127.0.0.1, migrations, `python -m clearsoc_db.roles`, API avec `APP_ORIGIN=http://localhost:3100` et `DEMO_MODE=1`.
 - **Erreurs 422 d'une union discriminée** : le champ est nommé `body.<service>.<champ>` (`body.github.token`), et un champ inconnu `body.github.<inconnu>` (la clé reçue n'est pas recopiée).
+- **Docker Hub et 429** : sans compte, Docker Hub limite les requêtes (constaté en 3.6). Contournement : `docker pull mirror.gcr.io/library/<image>@<digest>` puis `docker tag` sous le nom Docker Hub (même digest) ; ou `docker login`.
+- **`docker compose … run simulate`** relance `migrate` (dépendance) : sans effet (migrations idempotentes, mots de passe des rôles réappliqués).
+- **Heredoc Bash et apostrophes** : rencontré de nouveau en 3.6 ; écrire le texte français avec l'outil d'écriture.
+- **uv et images Docker** : le wheel d'un paquet du workspace est mis en cache tant que son `pyproject.toml` ne change pas ; la dernière `uv sync` des Dockerfiles est donc en `--no-cache` (sinon l'image garde l'ancien code).

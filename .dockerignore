@@ -1,0 +1,51 @@
+# Contexte de construction = racine du dépôt (D-21). Tout est REFUSÉ, puis seul ce que les
+# images utilisent est autorisé ; les exclusions sensibles viennent en dernier (la dernière
+# règle qui correspond l'emporte). Vérifié : tests/deploy/test_images.py et test_stack.py.
+*
+
+# Workspace Python
+!pyproject.toml
+!uv.lock
+!.python-version
+!packages/*/pyproject.toml
+!packages/*/clearsoc_*/
+!apps/api/pyproject.toml
+!apps/api/clearsoc_api/
+!apps/agents/pyproject.toml
+!apps/agents/clearsoc_agents/
+
+# Simulateur, scénarios, téléchargement de la base de géolocalisation (image des agents)
+!scripts/__init__.py
+!scripts/simulate.py
+!scripts/refresh_geoip.py
+!scripts/scenarios/
+!docs/NOTICE.md
+
+# Front et point d'entrée
+!apps/web/
+!apps/edge/nginx.conf
+
+# --- Jamais dans un contexte, même sous un dossier autorisé -----------------------
+**/.env
+**/.env.*
+**/*.env
+**/*.pem
+**/*.key
+**/*.p12
+**/credentials.json
+**/service-account*.json
+**/node_modules
+**/.next
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/tests
+**/*.tsbuildinfo
+**/next-env.d.ts
+apps/web/Dockerfile
+data
+**/*.mmdb
+.git

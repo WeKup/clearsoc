@@ -27,6 +27,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
@@ -221,8 +222,11 @@ class Consumer:
         batch_size: int = 10,
         handler_timeout: float = 30.0,
         backlog_check_interval: float = 30.0,
+        activity: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> None:
         self._redis = redis
+        # Phase de travail signalée à la pulsation des agents (une passe = un appel).
+        self.activity = activity
         self.stream = stream
         self.group = group
         self.name = name
@@ -275,7 +279,8 @@ class Consumer:
                         self._redis, self.stream, self.group, maxlen=self.maxlen
                     )
                     next_check = time.monotonic() + self._backlog_check_interval
-                await self.poll_once(block_ms=1000)
+                with self.activity():
+                    await self.poll_once(block_ms=1000)
                 backoff = 1.0
             except RedisError:
                 log.exception("Redis indisponible, nouvel essai dans %.0f s", backoff)

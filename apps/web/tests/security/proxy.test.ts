@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import nextConfig from "../../next.config.mjs";
 import { proxy } from "@/proxy";
 
@@ -108,6 +108,41 @@ describe("en-têtes de sécurité des pages", () => {
   it("les redirections portent aussi la CSP", async () => {
     const response = await proxy(request("/incidents"));
     expect(response.headers.get("Content-Security-Policy")).toBeTruthy();
+  });
+});
+
+describe("HTTPS : HSTS et upgrade-insecure-requests (CLEARSOC_HTTPS)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("désactivés par défaut : le front est servi en http local", async () => {
+    vi.stubEnv("CLEARSOC_HTTPS", "");
+    const response = await proxy(request("/", ACCESS));
+    expect(response.headers.get("Strict-Transport-Security")).toBeNull();
+    expect(directives(response.headers.get("Content-Security-Policy")!).has("upgrade-insecure-requests")).toBe(
+      false,
+    );
+  });
+
+  it.each(["0", "true", "yes", " 1"])("seul « 1 » les active (%j : non)", async (value) => {
+    vi.stubEnv("CLEARSOC_HTTPS", value);
+    const response = await proxy(request("/", ACCESS));
+    expect(response.headers.get("Strict-Transport-Security")).toBeNull();
+  });
+
+  it("CLEARSOC_HTTPS=1 : HSTS sur toutes les réponses et CSP qui force https", async () => {
+    vi.stubEnv("CLEARSOC_HTTPS", "1");
+    for (const response of [
+      await proxy(request("/", ACCESS)),
+      await proxy(request("/incidents")),
+      await proxy(request("/api/v1/me", ACCESS)),
+      await proxy(request("/api/v1/ingest/webhook/x")),
+    ]) {
+      expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
+    }
+    const page = await proxy(request("/", ACCESS));
+    expect(directives(page.headers.get("Content-Security-Policy")!).get("upgrade-insecure-requests")).toEqual([]);
   });
 });
 

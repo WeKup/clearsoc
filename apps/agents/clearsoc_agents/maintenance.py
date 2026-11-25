@@ -8,6 +8,8 @@ que ce rôle peut supprimer (événements de plus de 7 jours, RLS de 0003).
 
 import asyncio
 import logging
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -40,13 +42,22 @@ class MaintenanceTask:
         sessions: async_sessionmaker[AsyncSession],
         *,
         interval: timedelta = PURGE_INTERVAL,
+        activity: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> None:
         self.sessions = sessions
         self.interval = interval
+        # Phase de travail signalée à la pulsation des agents (une purge = un appel).
+        self.activity = activity
 
     @classmethod
-    def from_engine(cls, engine: AsyncEngine, **options: timedelta) -> "MaintenanceTask":
-        return cls(create_sessionmaker(engine), **options)
+    def from_engine(
+        cls,
+        engine: AsyncEngine,
+        *,
+        interval: timedelta = PURGE_INTERVAL,
+        activity: Callable[[], AbstractContextManager[None]] = nullcontext,
+    ) -> "MaintenanceTask":
+        return cls(create_sessionmaker(engine), interval=interval, activity=activity)
 
     async def run_once(self) -> int:
         purged = await purge_raw_events(self.sessions)
@@ -56,7 +67,8 @@ class MaintenanceTask:
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             try:
-                await self.run_once()
+                with self.activity():
+                    await self.run_once()
             except Exception as exc:  # noqa: BLE001 - une purge ratée sera refaite au cycle suivant
                 log.error("Purge en échec (%s)", type(exc).__name__)
             if await sleep_until_stopped(stop, self.interval.total_seconds()):

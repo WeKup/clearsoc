@@ -1672,3 +1672,78 @@ Après implémentation : 115 tests verts. Plus 7 tests de bout en bout contre la
 ### Vérifications finales
 - Front : `tsc`, lint, 155 tests Vitest, `next build`. E2E live : 19 tests (auth 7, écrans 12) contre la vraie API. gitleaks : aucune fuite (une fausse clé d'un test e2e, assemblée à l'exécution). Python : voir le rapport final.
 - **`test_poller_stops_on_request`** : échec unique sous charge (arrêt attendu en 1 s) ; le délai passe à 20 s (l'arrêt attend la fin du tour en cours), le test reste une vérification d'arrêt.
+
+
+## Étape 3.6 — Docker : tout ClearSOC en une commande (2026-11-25)
+
+### Tests écrits avant le code
+- `tests/deploy/` : `test_compose.py` (compose.yml analysé), `test_images.py` (Dockerfiles, `.dockerignore`, `.gitattributes`, `.gitignore`), `test_edge.py` (nginx), `test_init_env.py` (secrets), `packages/db/tests/test_migrate_main.py` (service `migrate`), et dans le front `tests/security/proxy.test.ts` (HTTPS).
+- **Rouge constaté** avant tout fichier de déploiement : compose 1 échec + 55 erreurs, images 25 échecs, edge et init_env en erreur de collecte, `migrate.main` 2 échecs, front 1 échec (HSTS).
+- Sous Docker : `test_build_context.py` (marqueur `docker`, contexte réellement reçu par le démon, avec des leurres) et `test_stack.py` (marqueur `stack`, hors suite par défaut : `-m stack`).
+
+### Images
+- Bases épinglées par **version exacte ET digest** : `python:3.12.14-slim-bookworm`, `node:22.21.0-alpine3.22`, `nginxinc/nginx-unprivileged:1.28.0-alpine`, `pgvector/pgvector:0.8.1-pg16-bookworm`, `redis:7.4.7-alpine`, `ghcr.io/astral-sh/uv:0.13.6`. Pas de ligne `# syntax=` (elle téléchargerait un frontend depuis Docker Hub à chaque build).
+- Python : `uv sync --frozen --no-dev --package clearsoc-api|clearsoc-agents --no-editable` dans `/opt/venv`, image finale sans uv ni sources ni tests. Utilisateur `10001:10001`. L'image de l'API ne contient pas les agents, celle des agents ne contient pas l'API.
+- **GeoIP** : étape `geoip` de `apps/agents/Dockerfile`, `python -m scripts.refresh_geoip` pendant la construction (mêmes vérifications : taille, type City, adresse témoin ; 120 Mo constatés). `GEOIP_DATABASE=/app/data/geoip/dbip-city-lite.mmdb`, attribution dans `dbip-city-lite.json`, `/app/NOTICE.md` et un label OCI. Mise à jour : `--build-arg GEOIP_REFRESH=<valeur>` force un nouveau téléchargement. Jamais au démarrage (test).
+- **Front** : `output: "standalone"` seulement si `NEXT_OUTPUT=standalone` (Dockerfile) : `next start` (e2e) inchangé. `API_INTERNAL_URL` est un argument de build ET une variable d'exécution (même valeur, testé). Fichiers de l'image possédés par root : l'utilisateur ne peut rien modifier.
+- `.dockerignore` : tout refusé (`*`), liste blanche, puis exclusions sensibles **en dernier** (`.env*`, clés, `node_modules`, `.next`, `tests`, `data`, `*.mmdb`, `.git`). Vérifié sur un vrai contexte avec 12 leurres sous des dossiers autorisés : aucun n'arrive au démon.
+- `.gitattributes` : `* text=auto eol=lf` existait ; ajout explicite pour `*.sh`, `Dockerfile`, `*.conf`, `compose*.yml`, `.dockerignore`. Aucun CRLF dans les fichiers de conteneur (test).
+
+### Réseau et rôles
+- Réseaux : `data` (interne : postgres, redis, migrate, api, agents, api-demo, simulate), `app` (interne : edge, web, api), `public` (edge seul, pour publier le port), `egress` (agents seuls, GitHub et AWS). PostgreSQL et Redis : aucun port publié, réseau interne seulement (testé, puis constaté sous Docker).
+- **Un seul port publié** : `127.0.0.1:${CLEARSOC_PORT:-3000}` → edge:8080.
+- `migrate` (`python -m clearsoc_db.migrate`, image de l'API) : migrations puis `roles.enable_logins_from_env` (ex-`_main`), ponctuel, **seul** à recevoir `DATABASE_ADMIN_URL` et les mots de passe des rôles. API et agents en dépendent (`service_completed_successfully`).
+- Chaque conteneur ne reçoit que ses variables : table `VARIABLE_RECIPIENTS` (nom de la variable) et `SECRET_RECIPIENTS` (secret interpolé, même dans une URL) dans `tests/deploy/deploy_support.py`, vérifiées sur compose.yml ET sur l'environnement réel des conteneurs (`docker inspect`). Jamais `env_file`.
+- PostgreSQL : `log_statement=none`, `log_min_duration_statement=-1`, `log_parameter_max_length=0`, `log_parameter_max_length_on_error=0` ; pas de pgaudit (testé hors commentaires). Les réglages du rôle de l'API restent ceux de la migration.
+- Redis : mot de passe écrit dans un fichier de configuration en tmpfs (jamais sur la ligne de commande, donc absent de la liste des processus), `noeviction` (la file ne perd rien en silence), AOF, `CONFIG`, `DEBUG`, `FLUSHALL`, `FLUSHDB`, `MODULE` désactivées. Contrôle de santé par `REDISCLI_AUTH`.
+- Durcissement de TOUS les conteneurs : `user` uid:gid non nul, `read_only`, `cap_drop: [ALL]`, `no-new-privileges`, `pids_limit`, journaux bornés (10 Mo × 3). Constaté sous Docker : Uid ≠ 0, `CapEff` nul, `NoNewPrivs` 1, rootfs en lecture seule.
+- uvicorn : `--no-proxy-headers` (seul `clientip.py` lit `X-Forwarded-For`), `--no-server-header`, `--no-access-log` (le journal d'accès est celui d'edge, qui voit le client).
+
+### Point d'entrée (edge) et adresse du client
+- nginx sans privilège : `^/api/v1/ingest/webhook/([0-9A-Za-z-]+)$` → `api:8000`, POST seulement, renvoyé sous forme **canonique** (`/api/v1/ingest/webhook/$1`, jamais l'URI brute ni la query string) ; toute autre écriture de `/api/v1/ingest…` (insensible à la casse) → 404 ; tout le reste → `web:3000`. La regex de refus vient après celle du webhook : un préfixe `^~` l'aurait court-circuitée.
+- **Constat (corrige la 3.5)** : Next 16.4.5 ne complète PAS `X-Forwarded-For` lors d'une réécriture. Il **recopie** l'en-tête du client, et n'en pose un (l'adresse de son pair) que s'il est absent (`base-server.js`, `??=` ; `httpxy` sans `xfwd`). Vérifié sous Docker : une requête envoyée directement à Next avec `X-Forwarded-For: 192.0.2.55` a créé `auth:lockout:ip:192.0.2.55` dans l'API. Avec `TRUSTED_PROXY_HOPS=1` derrière Next seul, un client choisirait donc son IP. La phrase de la 3.5 « la réécriture de Next ajoute X-Forwarded-For » est fausse ; `config.env.example` dit maintenant de laisser 0 avec Next seul.
+- D'où la règle : edge **remplace** `X-Forwarded-For` par `$remote_addr` sur les deux chemins (jamais `$proxy_add_x_forwarded_for`), et Next n'est joignable que par edge (réseau interne `app`). Les deux chemins ont donc un seul proxy de confiance, et `TRUSTED_PROXY_HOPS=1`. Testé sous Docker : un webhook avec `X-Forwarded-For: 203.0.113.7` et un login avec `198.51.100.9` donnent la même clé (`ratelimit:webhook:ip:<hôte>` = `auth:lockout:ip:<hôte>`). Ce n'est ni une valeur falsifiée, ni l'adresse d'edge ou de web. 35 connexions avec 35 en-têtes différents finissent en 429.
+- edge efface aussi `Forwarded` et `X-Real-IP`, et fixe `X-Forwarded-Host`. SSE : `proxy_buffering off`, `proxy_read_timeout 3600s`. Amont résolu dynamiquement (`server … resolve`, DNS de Docker) : un conteneur redémarré peut changer d'adresse. Santé sur `127.0.0.1:8081`, jamais publiée.
+- `WEBHOOK_BASE_URL` = `APP_ORIGIN` (le webhook est servi sur la même origine, par edge).
+
+### Secrets
+- `scripts/init_env.py` (bibliothèque standard seule, `python scripts/init_env.py`) : 8 secrets (`DB_PASSWORD`, `DB_API_PASSWORD`, `DB_AGENTS_PASSWORD`, `DB_MAINTENANCE_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `ENCRYPTION_KEY` Fernet, `CLEARSOC_DEMO_PASSWORD`) dans `.env`, créé en `O_EXCL` (jamais écrasé) et en 0600 hors Windows ; rien n'est affiché. Les mots de passe font 43 caractères (format accepté par `clearsoc_db.roles` et sûr dans une URL). Les clés de signature (CSRF, curseurs) dérivent de `JWT_SECRET`.
+- compose.yml : chaque secret est `${NOM:?…}`, sans valeur par défaut. Sans `.env`, Compose refuse de démarrer avec le message « lancez d'abord python scripts/init_env.py ». Aucun secret en clair (test : mots de passe d'URL toujours interpolés, aucune chaîne qui ressemble à une clé). `.env` ignoré par git (vérifié par `git check-ignore`), et gitleaks le détecte s'il est ajouté de force (7 trouvailles sur un `.env` généré).
+
+### Mode démo
+- Profil `demo` : `api-demo` (même image, `DEMO_MODE=1`, réseau `data` seul, aucun port, `TRUSTED_PROXY_HOPS=0`) et `simulate` (image des agents, ponctuel, `night --anchor last-night --reset`, `CLEARSOC_API_URL=http://api-demo:8000`, `DATABASE_MAINTENANCE_URL` pour `--reset`). **Pourquoi une API à part** : un profil ne peut pas modifier l'environnement d'un service toujours actif. Le front parle donc toujours à l'API normale, qui n'est jamais en mode démo, et seul le simulateur peut joindre celle qui l'est. Les incidents de démo (`is_demo`) arrivent au navigateur par le journal Redis (SSE) de l'API normale.
+- `DEMO_MODE` n'apparaît dans aucun autre service (testé dans compose.yml et dans les conteneurs). Écart à la lettre de etat.md (« `DATABASE_MAINTENANCE_URL` dans le conteneur des agents (`--reset`) ») : les agents l'ont pour la purge, et le simulateur, conteneur à part, l'a pour `--reset`.
+
+### En-têtes et HTTPS
+- http local : comportement de la 3.5 inchangé (pas de HSTS, pas d'`upgrade-insecure-requests`). `CLEARSOC_HTTPS=1` (lu à l'exécution par `src/proxy.ts`, seule la valeur exacte `1`) : `Strict-Transport-Security: max-age=31536000; includeSubDomains` sur toutes les réponses du proxy (pages, redirections, API, 404 du webhook) et `upgrade-insecure-requests` dans la CSP. Le TLS lui-même (certificats dans edge) n'est pas fourni.
+
+### Santé, ordre, ressources
+- Santé : postgres (`pg_isready`), redis (PING), api et api-demo (`/api/v1/me` → 401 attendu), agents (pulsation, voir plus bas), web (`/login` → 200), edge (`/healthz` local). Ordre : postgres → migrate → api/agents → web → edge. `restart: unless-stopped`, sauf les ponctuels (`"no"`).
+- Limites : postgres 512 Mo, redis 192, migrate 192, api 320, agents 384, web 320, edge 48, api-demo 256, simulate 192, soit **2,4 Go en tout, démo comprise** (testé ≤ 3 Go). `shared_buffers=128MB`, `maxmemory 128mb`, uvicorn avec 1 worker.
+- Chaque image locale n'est construite que par un service (`api`, `agents`, `web`, `edge`) ; `migrate`, `api-demo` et `simulate` la réutilisent (`pull_policy: never`). Avant, deux constructions parallèles de la même image échouaient (« image already exists »).
+
+### Mesures
+- `docker stats`, Docker Desktop 29.1.3 sous Windows, après la démo `night` et le parcours des écrans `/`, `/incidents`, `/sources`, `/map` (test de fumée) : api 103 Mio, api-demo 102, postgres 64, agents 74 (base GeoIP en mémoire projetée), web 49, redis 4, edge 2 : **398 Mio au total** (≈ 300 Mio sans `api-demo`). Limites cumulées : 2,4 Go.
+- Images : agents 551 Mo (dont 120 Mo de base GeoIP), api 372 Mo, web 326 Mo, edge 74 Mo.
+- Test de fumée complet depuis zéro : 10/10 en 5 min 29 s (simulateur compris). Contexte de construction réel : 1/1.
+
+### Écarts et limites
+- Docker Hub a limité les requêtes anonymes (429) pendant l'étape. Les images de base ont été récupérées par `mirror.gcr.io`, par digest, puis étiquetées sous leur nom Docker Hub. Les digests sont ceux de Docker Hub (index multi-architecture, identiques), et un `docker compose build` normal les tire de Docker Hub.
+- ~~`agents` n'a pas de contrôle de santé~~ : levée avant le commit (pulsation et chien de garde, ci-dessous).
+- Simulateur : environ 4 min 30 pour `night` (661 événements), à cause de la limite du webhook (300 par minute et par IP), que le simulateur respecte sans la contourner.
+- edge publie sur `127.0.0.1` seulement ; un accès depuis une autre machine demande de changer le port publié ET `APP_ORIGIN`, et devrait passer par HTTPS.
+- Sous Docker Desktop, l'adresse « réelle » du client est celle de la passerelle Docker de l'hôte (par exemple 172.21.0.1) : tous les navigateurs de l'hôte partagent une même limite par IP.
+- Les écrans serveur (`lib/api/server.ts`) appellent l'API sans `X-Forwarded-For`. L'API voit alors l'adresse du conteneur web, ce qui est sans effet en lecture : le débit y est par utilisateur.
+
+### Réponses de Maxime et corrections avant le commit (2026-11-25)
+- `api-demo` reste une API séparée, telle quelle. La 3.7 vise la stack Docker (ce que les utilisateurs lanceront) ; `e2e/live` reste pour le développement rapide.
+- **Contrôle de santé des agents** (`clearsoc_agents/heartbeat.py`, tests écrits avant : `test_heartbeat.py` (rouge constaté : collecte en erreur, module absent) et `test_runner.py::test_every_job_reports_its_work_to_the_heartbeat`) :
+  - chaque job déclare ses **phases de travail** (`Heartbeat.working`) : une passe d'un consumer (`Consumer(activity=…)`, clearsoc_queue), un tour du poller, une purge. Une attente entre deux tours n'est pas du travail : un job inactif est sain. Un job au travail depuis plus de **15 min** est bloqué ;
+  - job `pulsation` : toutes les 10 s, si aucun job n'est bloqué, il écrit l'heure dans `HEARTBEAT_FILE` (défaut `/tmp/clearsoc-agents.heartbeat`, tmpfs). Sinon il n'écrit rien et journalise le nom du job bloqué ;
+  - **chien de garde dans un thread** : sans pulsation depuis 60 s, il termine le processus (code 70). Un thread, parce qu'un appel bloquant fige toute la boucle asyncio (testé avec un `time.sleep` dans la boucle) ;
+  - **pourquoi terminer le processus** : Docker (hors Swarm) ne redémarre JAMAIS un conteneur seulement `unhealthy`, il ne relance qu'un processus terminé (`restart: unless-stopped`). Le contrôle de santé (`python -m clearsoc_agents.heartbeat`, fichier de moins de 60 s) rend la panne visible ; c'est le chien de garde qui la corrige ;
+  - testé de bout en bout dans le runner : un job qui attend un événement jamais déclenché, à l'intérieur de `working`, provoque l'arrêt du processus (action d'arrêt injectée).
+- README, démo : comment se connecter (`demo@clearsoc.example`, mot de passe = `CLEARSOC_DEMO_PASSWORD` du `.env` local, avec la commande pour l'afficher), `localhost` et non `127.0.0.1`, environ 4 min 30 pour `night`.
+- La limite « `agents` n'a pas de contrôle de santé » est levée.
+- **Image figée sur l'ancien code (corrigé)** : uv réutilise le wheel construit d'un paquet du workspace tant que son `pyproject.toml` ne change pas. Avec le cache monté (`--mount=type=cache`), l'image reconstruite des agents gardait l'ancien runner, sans la pulsation. C'est le nouveau contrôle de santé qui l'a révélé : agents `unhealthy`. La dernière étape `uv sync` (paquets du workspace) se fait maintenant **sans cache** (`--no-cache`, test `test_workspace_code_is_never_taken_from_the_uv_cache`). Les dépendances gardent le cache.
+- Test de fumée relancé depuis zéro après ces changements : 10/10 (6 min 11 s), agents `healthy`, 398 Mio.

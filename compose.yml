@@ -1,0 +1,347 @@
+# ClearSOC : toute la stack en une commande (étape 3.6). Voir le README, « Docker ».
+#
+#   python scripts/init_env.py                 # une seule fois : secrets dans .env (jamais commité)
+#   docker compose up -d --build               # http://localhost:3000
+#   docker compose --profile demo up -d --build   # idem + démo « night » ancrée sur la nuit dernière
+#
+# Règles (vérifiées par tests/deploy/test_compose.py) :
+# - aucun secret ici : chacun vient de .env et est EXIGÉ (syntaxe `:?`), sans valeur par défaut ;
+# - chaque conteneur ne reçoit que ses propres variables (jamais `env_file`) ;
+# - PostgreSQL et Redis ne publient aucun port et restent sur un réseau interne ;
+# - seul le point d'entrée (edge) publie un port, lié à 127.0.0.1 ;
+# - DEMO_MODE n'existe que dans le profil `demo`, sur une API à part que seul le simulateur joint.
+
+name: clearsoc
+
+x-hardening: &hardening
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-api-build: &api-build
+  context: .
+  dockerfile: apps/api/Dockerfile
+
+x-agents-build: &agents-build
+  context: .
+  dockerfile: apps/agents/Dockerfile
+
+services:
+  # --- Données (réseau interne `data`, aucun port publié) ---------------------
+
+  postgres:
+    <<: *hardening
+    image: pgvector/pgvector:0.8.1-pg16-bookworm@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
+    user: "999:999"
+    environment:
+      POSTGRES_USER: clearsoc
+      POSTGRES_DB: clearsoc
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?lancez d'abord python scripts/init_env.py}
+    # Jamais de journalisation des requêtes ni de leurs paramètres : le webhook envoie des
+    # valeurs de clés en paramètre lié. Ne pas activer pgaudit ni log_parameter.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - log_statement=none
+      - -c
+      - log_min_duration_statement=-1
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    networks: [data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "clearsoc", "-d", "clearsoc"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  redis:
+    <<: *hardening
+    image: redis:7.4.7-alpine@sha256:02f2cc4882f8bf87c79a220ac958f58c700bdec0dfb9b9ea61b62fb0e8f1bfcf
+    user: "999:1000"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}
+    # Le mot de passe passe par un fichier de configuration en mémoire (tmpfs), jamais par la
+    # ligne de commande (visible dans la liste des processus). Pas d'éviction : la file
+    # d'événements (Streams) ne perd rien en silence. Commandes d'administration désactivées.
+    command:
+      - sh
+      - -c
+      - >-
+        printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf &&
+        exec redis-server /tmp/redis.conf
+        --appendonly yes --save ""
+        --maxmemory 128mb --maxmemory-policy noeviction
+        --rename-command CONFIG "" --rename-command DEBUG ""
+        --rename-command FLUSHALL "" --rename-command FLUSHDB "" --rename-command MODULE ""
+    volumes:
+      - redis-data:/data
+    tmpfs:
+      - /tmp
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 192m
+    restart: unless-stopped
+
+  # --- Migrations : service ponctuel, SEUL à recevoir l'URL d'administration ---
+
+  migrate:
+    <<: *hardening
+    # Image construite par le service `api` (une seule construction).
+    image: clearsoc/api:0.1.0
+    pull_policy: never
+    user: "10001:10001"
+    command: ["python", "-m", "clearsoc_db.migrate"]
+    environment:
+      DATABASE_ADMIN_URL: postgresql://clearsoc:${DB_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      DB_AGENTS_PASSWORD: ${DB_AGENTS_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      DB_MAINTENANCE_PASSWORD: ${DB_MAINTENANCE_PASSWORD:?lancez d'abord python scripts/init_env.py}
+    tmpfs:
+      - /tmp
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 192m
+    restart: "no"
+
+  # --- Application -----------------------------------------------------------
+
+  api:
+    <<: *hardening
+    build: *api-build
+    image: clearsoc/api:0.1.0
+    user: "10001:10001"
+    environment:
+      DATABASE_API_URL: postgresql://clearsoc_api:${DB_API_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?lancez d'abord python scripts/init_env.py}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord python scripts/init_env.py}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      AUTH_COOKIE_MODE: secure
+      # Un seul proxy de confiance sur les deux chemins (edge → api, edge → web → api) :
+      # edge remplace X-Forwarded-For par l'adresse de son pair, Next le recopie tel quel.
+      TRUSTED_PROXY_HOPS: "1"
+    tmpfs:
+      - /tmp
+    networks: [data, app]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck: &api-health
+      # Sans session, /me répond 401 : l'API est démarrée et a vérifié son rôle.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys, urllib.request, urllib.error\ntry: urllib.request.urlopen('http://127.0.0.1:8000/api/v1/me', timeout=3)\nexcept urllib.error.HTTPError as e: sys.exit(e.code != 401)\nexcept OSError: sys.exit(1)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    mem_limit: 320m
+    restart: unless-stopped
+
+  agents:
+    <<: *hardening
+    build: *agents-build
+    image: clearsoc/agents:0.1.0
+    user: "10001:10001"
+    environment:
+      DATABASE_AGENTS_URL: postgresql://clearsoc_agents:${DB_AGENTS_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+      DATABASE_MAINTENANCE_URL: postgresql://clearsoc_maintenance:${DB_MAINTENANCE_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}@redis:6379/0
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord python scripts/init_env.py}
+      # Base DB-IP Lite téléchargée à la construction de l'image (jamais au démarrage).
+      GEOIP_DATABASE: /app/data/geoip/dbip-city-lite.mmdb
+      LLM_PROVIDER: template
+    tmpfs:
+      - /tmp
+    # `egress` : les connecteurs appellent GitHub et AWS.
+    networks: [data, egress]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    # Pulsation écrite par les agents (clearsoc_agents/heartbeat.py) dans /tmp. Un job bloqué
+    # sans planter arrête la pulsation : le conteneur passe « unhealthy », et le chien de garde
+    # termine le processus au bout de 60 s, ce que `restart` relance.
+    healthcheck:
+      test: ["CMD", "python", "-m", "clearsoc_agents.heartbeat"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    mem_limit: 384m
+    restart: unless-stopped
+
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        # Figé dans le build : Next écrit ses réécritures dans routes-manifest.json.
+        API_INTERNAL_URL: http://api:8000
+    image: clearsoc/web:0.1.0
+    user: "10001:10001"
+    environment:
+      API_INTERNAL_URL: http://api:8000
+      # Origine publique du webhook affichée par le front (servi par edge, jamais par Next).
+      WEBHOOK_BASE_URL: ${APP_ORIGIN:-http://localhost:3000}
+      # 1 derrière HTTPS : HSTS et upgrade-insecure-requests. 0 (défaut) en http local.
+      CLEARSOC_HTTPS: ${CLEARSOC_HTTPS:-0}
+    tmpfs:
+      - /tmp
+      - /app/.next/cache:uid=10001,gid=10001
+    networks: [app]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    mem_limit: 320m
+    restart: unless-stopped
+
+  # --- Point d'entrée : le webhook va à l'API, tout le reste au front ----------
+
+  edge:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/edge/Dockerfile
+    image: clearsoc/edge:0.1.0
+    user: "101:101"
+    ports:
+      - "127.0.0.1:${CLEARSOC_PORT:-3000}:8080"
+    tmpfs:
+      - /tmp
+    networks: [public, app]
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    mem_limit: 48m
+    restart: unless-stopped
+
+  # --- Profil `demo` (docker compose --profile demo …) -------------------------
+
+  # API en mode démo, joignable par le seul simulateur (réseau `data`, aucun port, pas
+  # derrière edge) : le front parle toujours à l'API normale, qui n'est jamais en mode démo.
+  api-demo:
+    <<: *hardening
+    # Image construite par le service `api` (une seule construction).
+    image: clearsoc/api:0.1.0
+    pull_policy: never
+    user: "10001:10001"
+    profiles: [demo]
+    environment:
+      DATABASE_API_URL: postgresql://clearsoc_api:${DB_API_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+      REDIS_URL: redis://:${REDIS_PASSWORD:?lancez d'abord python scripts/init_env.py}@redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?lancez d'abord python scripts/init_env.py}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?lancez d'abord python scripts/init_env.py}
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      AUTH_COOKIE_MODE: secure
+      TRUSTED_PROXY_HOPS: "0"
+      DEMO_MODE: "1"
+    tmpfs:
+      - /tmp
+    networks: [data]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck: *api-health
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # Simulateur (D-19 : image des agents), service ponctuel. Client HTTP de l'API de démo ;
+  # la base n'est ouverte que pour --reset, avec le rôle de maintenance.
+  simulate:
+    <<: *hardening
+    # Image construite par le service `agents` (une seule construction).
+    image: clearsoc/agents:0.1.0
+    pull_policy: never
+    user: "10001:10001"
+    profiles: [demo]
+    command:
+      - python
+      - -m
+      - scripts.simulate
+      - ${DEMO_SCENARIO:-night}
+      - --anchor
+      - last-night
+      - --reset
+    environment:
+      CLEARSOC_DEMO_PASSWORD: ${CLEARSOC_DEMO_PASSWORD:?lancez d'abord python scripts/init_env.py}
+      CLEARSOC_API_URL: http://api-demo:8000
+      APP_ORIGIN: ${APP_ORIGIN:-http://localhost:3000}
+      DATABASE_MAINTENANCE_URL: postgresql://clearsoc_maintenance:${DB_MAINTENANCE_PASSWORD:?lancez d'abord python scripts/init_env.py}@postgres:5432/clearsoc
+    tmpfs:
+      - /tmp
+    networks: [data]
+    depends_on:
+      api-demo:
+        condition: service_healthy
+      agents:
+        condition: service_started
+    mem_limit: 192m
+    restart: "no"
+
+networks:
+  # Bases, migrations, API, agents : aucun accès à l'extérieur.
+  data:
+    internal: true
+  # edge ↔ web ↔ api.
+  app:
+    internal: true
+  # Seul réseau qui publie un port (edge).
+  public: {}
+  # Sortie vers Internet des connecteurs (agents seulement).
+  egress: {}
+
+volumes:
+  postgres-data:
+  redis-data:

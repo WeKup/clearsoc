@@ -22,7 +22,13 @@ AGENTS = ROOT / "apps/agents/clearsoc_agents"
 _EXCLUDED_DIRS = {".venv", "node_modules", ".git", "__pycache__", "web", ".next", ".mypy_cache"}
 
 # Outils lancés à la main par un développeur, avec des commandes fixes (pip-audit, npm audit).
-SUBPROCESS_ALLOWED = {ROOT / "scripts/audit.py"}
+SUBPROCESS_ALLOWED = {
+    ROOT / "scripts/audit.py",
+    # Tests de déploiement (3.6) : git et docker, arguments fixes, jamais une entrée externe.
+    ROOT / "tests/deploy/test_images.py",
+    ROOT / "tests/deploy/test_build_context.py",
+    ROOT / "tests/deploy/test_stack.py",
+}
 
 SOURCE_NAMES = (
     "github",

@@ -94,7 +94,8 @@ async def require_role(url: str, expected: str) -> None:
         raise WrongRoleError(f"Connecté en tant que {current}, rôle attendu : {expected}")
 
 
-async def _main() -> None:
+async def enable_logins_from_env() -> None:
+    """Donne LOGIN et leur mot de passe aux rôles de l'application (service `migrate`)."""
     admin_url = os.environ["DATABASE_ADMIN_URL"]
     await enable_login(admin_url, API_ROLE, os.environ["DB_API_PASSWORD"])
     await enable_login(admin_url, AGENTS_ROLE, os.environ["DB_AGENTS_PASSWORD"])
@@ -102,4 +103,4 @@ async def _main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(_main())
+    asyncio.run(enable_logins_from_env())

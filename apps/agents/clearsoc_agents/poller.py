@@ -23,6 +23,7 @@ import random
 import time
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -117,7 +118,10 @@ class Poller:
         clock: Callable[[], float] = time.monotonic,
         utcnow: Callable[[], datetime] = lambda: datetime.now(UTC),
         jitter: Callable[[], float] = random.random,
+        activity: Callable[[], AbstractContextManager[None]] = nullcontext,
     ) -> None:
+        # Phase de travail signalée à la pulsation des agents (un tour = un appel).
+        self.activity = activity
         self.sessions = sessions
         self.redis = redis
         self.loader = loader
@@ -130,7 +134,8 @@ class Poller:
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
             try:
-                await self.tick()
+                with self.activity():
+                    await self.tick()
             except Exception as exc:  # noqa: BLE001 - un tour raté ne doit pas arrêter le poller
                 log.error("Tour du poller en échec (%s)", type(exc).__name__)
             if await sleep_until_stopped(stop, self.settings.tick_seconds):

@@ -6,6 +6,10 @@ Services lancés : Triage, Analyst (consumers Redis), poller des connecteurs, et
 `DATABASE_MAINTENANCE_URL` est fournie. Les stubs (Veille, Réponse, Briefing) ne sont pas
 lancés.
 
+- **Job bloqué sans plantage** : chaque job signale ses phases de travail à la pulsation
+  (`heartbeat.py`) ; un job bloqué, ou la boucle figée, fait terminer le processus par le chien
+  de garde, et Docker le relance. Le contrôle de santé lit le fichier de pulsation.
+
 - **Isolation des pannes** : chaque job tourne sous `supervise`. S'il lève une exception
   (ou s'arrête seul), il est relancé après un délai croissant (1 s, 2, 4… jusqu'à 60 s) ; les
   autres jobs continuent. Seul le type de l'erreur est logué.
@@ -30,6 +34,7 @@ from clearsoc_agents.analyst import AnalystAgent
 from clearsoc_agents.base import BaseAgent, sleep_until_stopped
 from clearsoc_agents.briefing import BriefingAgent
 from clearsoc_agents.geoip import load_geolocator
+from clearsoc_agents.heartbeat import Heartbeat, Watchdog, heartbeat_file, pulse
 from clearsoc_agents.maintenance import MaintenanceTask, maintenance_engine
 from clearsoc_agents.poller import Poller, connector_loader
 from clearsoc_agents.response import ResponseAgent
@@ -165,8 +170,15 @@ def _sync_closer(close: Callable[[], None]) -> Closer:
     return closer
 
 
-def build_jobs(settings: AgentSettings) -> tuple[list[Job], list[Closer]]:
-    """Construit les jobs et ce qu'il faudra fermer. Aucune connexion n'est ouverte ici."""
+def build_jobs(
+    settings: AgentSettings, *, heartbeat: Heartbeat | None = None
+) -> tuple[list[Job], list[Closer]]:
+    """Construit les jobs et ce qu'il faudra fermer. Aucune connexion n'est ouverte ici.
+
+    Avec `heartbeat`, chaque job lui signale ses phases de travail et un job `pulsation`
+    écrit le fichier lu par le contrôle de santé.
+    """
+    beat = heartbeat or Heartbeat()
     engine = create_engine(settings.database_url)
     sessions = create_sessionmaker(engine)
     redis = aioredis.Redis.from_url(settings.redis_url, decode_responses=True)
@@ -186,15 +198,33 @@ def build_jobs(settings: AgentSettings) -> tuple[list[Job], list[Closer]]:
         ResponseAgent(),
         BriefingAgent(),
     ]
-    jobs = [Job(a.name, a.consumer(redis).run) for a in agents if a.enabled]
-    poller = Poller(sessions, redis, connector_loader(sessions, redis, cipher))
+    jobs = [
+        Job(a.name, a.consumer(redis, activity=beat.activity(a.name)).run)
+        for a in agents
+        if a.enabled
+    ]
+    poller = Poller(
+        sessions,
+        redis,
+        connector_loader(sessions, redis, cipher),
+        activity=beat.activity(Poller.name),
+    )
     jobs.append(Job(poller.name, poller.run))
 
     maintenance = maintenance_engine(settings)
     if maintenance is not None:
-        task = MaintenanceTask.from_engine(maintenance)
+        task = MaintenanceTask.from_engine(
+            maintenance, activity=beat.activity(MaintenanceTask.name)
+        )
         jobs.append(Job(task.name, task.run))
         closers.append(maintenance.dispose)
+    if heartbeat is not None:
+        path = heartbeat_file()
+
+        async def heartbeat_job(stop: asyncio.Event) -> None:
+            await pulse(heartbeat, path, stop)
+
+        jobs.append(Job("pulsation", heartbeat_job))
     return jobs, closers
 
 
@@ -203,8 +233,14 @@ async def main() -> None:
     settings = AgentSettings.from_env()
     # Jamais les droits de l'API : une URL interchangée arrête le démarrage.
     await require_role(settings.database_url, AGENTS_ROLE)
-    jobs, closers = build_jobs(settings)
-    await Runner(jobs, closers=closers).run()
+    heartbeat = Heartbeat()
+    jobs, closers = build_jobs(settings, heartbeat=heartbeat)
+    watchdog = Watchdog(heartbeat)
+    watchdog.start()
+    try:
+        await Runner(jobs, closers=closers).run()
+    finally:
+        watchdog.stop()
 
 
 if __name__ == "__main__":

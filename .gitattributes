@@ -2,6 +2,17 @@
 # (un script shell en CRLF ne s'exécute pas dans une image Linux).
 * text=auto eol=lf
 
+# Explicite pour ce qui entre dans les conteneurs : scripts shell, Dockerfiles, configurations
+# lues par les services, fichiers Compose (tests/deploy/test_images.py).
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+*.conf text eol=lf
+compose.yml text eol=lf
+compose.*.yml text eol=lf
+.dockerignore text eol=lf
+*.env.example text eol=lf
+
 *.png binary
 *.jpg binary
 *.ico binary
