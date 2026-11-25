@@ -235,6 +235,13 @@ Les captures (`e2e/stack/__screenshots__/`) sont prises sur `night` avec l'horlo
 figée ; les heures d'ingestion, qui dépendent de l'instant du lancement, sont masquées. Elles sont
 valables pour l'heure d'hiver (CET) : voir l'en-tête de `e2e/stack/visual.spec.ts`.
 
+## Intégration continue
+
+`.github/workflows/ci.yml` (à chaque push) : ruff, mypy, la suite Python (Docker du runner pour les
+tests `docker`), `tsc`, ESLint, Vitest et gitleaks. Actions épinglées par SHA, `contents: read`,
+aucun secret. La stack Docker complète (`pytest -m stack`) et les e2e restent **en local** : ils
+construisent six images et rejouent la démo, trop lourd à chaque push.
+
 ## Configuration
 
 Copier `config/config.env.example` en `config/config.env` (ignoré par git) et remplacer chaque `change-me`.
