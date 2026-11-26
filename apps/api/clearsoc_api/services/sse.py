@@ -34,7 +34,7 @@ from sqlalchemy import select
 
 from clearsoc_db.models import Incident, Source
 from clearsoc_db.tenancy import tenant_session
-from clearsoc_queue.pubsub import Notification, bounds, read, trimmed_before, window
+from clearsoc_queue.notifications import Notification, bounds, read, trimmed_before, window
 
 from ..deps import Principal, is_member
 from .sessions import is_revoked

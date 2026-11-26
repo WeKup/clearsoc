@@ -6,7 +6,7 @@ import pytest
 import redis.asyncio as aioredis
 from pydantic import ValidationError
 
-from clearsoc_queue.pubsub import Notification
+from clearsoc_queue.notifications import Notification
 from clearsoc_queue.streams import StreamMessage, publish
 from queue_support import STREAM, new_message
 

@@ -270,7 +270,7 @@ async def test_stream_messages_match_the_front_types(
     from sse_support import SseStream, access_token
 
     from clearsoc_api.security.settings import StreamSettings
-    from clearsoc_queue.pubsub import Notification, notify
+    from clearsoc_queue.notifications import Notification, notify
 
     app = make_app(stream=StreamSettings(heartbeat_seconds=0.05))
     token = access_token(world.a.client)

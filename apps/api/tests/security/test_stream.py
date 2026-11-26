@@ -25,7 +25,7 @@ from sse_support import SseEvent, SseStream, access_token
 
 from api_support import ClientFactory, MutableClock
 from auth_support import PREFIX, UNAUTHORIZED, csrf, mint_access
-from clearsoc_queue.pubsub import Notification, channel_for, notify
+from clearsoc_queue.notifications import Notification, channel_for, notify
 from world import World, build_world
 
 pytestmark = pytest.mark.docker

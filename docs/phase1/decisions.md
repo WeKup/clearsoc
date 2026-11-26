@@ -186,7 +186,7 @@ Les corrections issues de la revue (RLS sur `users`, bridage du rôle de mainten
 - **MAXLEN** (100 000 par défaut, tronquage approximatif). Un avertissement est émis quand les messages **non lus** atteignent 80 % de la limite (vérifié toutes les 30 s par le consumer), avec la commande de rejeu dans le message. Les entrées en attente tronquées sont signalées puis retirées de la liste d'attente, sans faire planter le consumer.
 - **Rejeu** : `python -m clearsoc_queue.replay --organization-id <uuid> --since <date>` (`--until`, `--all`, `--dry-run`). Par défaut, republie les `raw_events` **sans alerte**. Le rejeu attend que le retard du consumer retombe sous 50 % de MAXLEN avant chaque lot, sinon il tronquerait ce qu'il vient de republier. Il s'arrête avec un message clair si le consumer n'avance plus.
   - **Limite** : un rejeu par organisation, car la RLS interdit à l'application de lister plusieurs organisations. C'est voulu. Les identifiants à rejouer se trouvent dans les logs d'ingestion ou en base.
-- **Notifications** (`pubsub.py`) : un canal par organisation, construit depuis un UUID validé. Types `incident.created`, `incident.updated`, `alert.created`, avec un seul identifiant.
+- **Notifications** (`notifications.py`) : un canal par organisation, construit depuis un UUID validé. Types `incident.created`, `incident.updated`, `alert.created`, avec un seul identifiant.
 
 **Tests** : les fixtures de base migrée (`db_urls`, `app_sessions`) passent dans le `conftest.py` racine pour être partagées par les suites db et queue. Les types `RedisTarget` et `DatabaseUrls` sont dans `infra_types.py` : `from conftest import …` devenait ambigu avec plusieurs conftest.
 
@@ -775,7 +775,7 @@ Les noms de chemin suivent la spec, et chaque route a un cas IDOR et un contrat.
 
 ### Tests écrits avant le code
 
-Fichiers : `test_journal_transactions.py`, `test_dashboard_metrics.py` (avec `journal_support.py`), `security/test_stream.py` (avec `sse_support.py`), le contrat des messages SSE, le test xfail RFC 5737, et `packages/queue/tests/test_pubsub.py` réécrit.
+Fichiers : `test_journal_transactions.py`, `test_dashboard_metrics.py` (avec `journal_support.py`), `security/test_stream.py` (avec `sse_support.py`), le contrat des messages SSE, le test xfail RFC 5737, et `packages/queue/tests/test_notifications.py` réécrit.
 
 Lancés avant toute implémentation (sortie gardée) :
 - **API** : 7 échecs, 24 erreurs (`StreamSettings` absent), 41 succès, 4 xfail ;
@@ -1793,3 +1793,8 @@ Après implémentation : 115 tests verts. Plus 7 tests de bout en bout contre la
 - **Limite** : `UNPLACED` est un compteur du processus des agents (il repart de zéro au redémarrage, la ligne de journal porte le total courant) ; il n'existe pas d'endpoint de métriques côté agents en Phase 1. Sans base GeoIP, chaque attaque réelle laisse donc une ligne WARNING : c'est voulu (le produit fonctionne, mais l'absence de carte se voit).
 - **Tests (écrits avant)** : `apps/agents/tests/analyst/test_attacks.py` (démo sans région et région inconnue ; GitHub et webhook réels ; WARNING exact et compteur ; aucun signal pour ce qui n'est pas une attaque), `apps/api/tests/test_overview.py` (coords `null`), `packages/db/tests/test_attack_target.py` (cible absente acceptée, moitié refusée, bornes), `apps/web/tests/attack-map.test.ts` (adaptateur et géométrie).
 - **Non couvert** : aucun e2e Playwright d'une attaque sans cible (le seul jeu de démo, `night`, a des régions) ; le rendu canvas du point sans ligne n'est vérifié que par la géométrie, pas par une capture.
+
+
+## 2026-11-26 — Renommage du module de notifications
+
+`clearsoc_queue/pubsub.py` devient `clearsoc_queue/notifications.py` (et `test_pubsub.py` devient `test_notifications.py`). Le module est un journal Redis plafonné par organisation, plus un canal pub/sub depuis 2.8 C : le nom le dit maintenant. Aucun changement de comportement ; seuls les imports changent.

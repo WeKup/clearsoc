@@ -51,7 +51,7 @@ Faite aussi : **3.7 e2e** (commité : `74cfdc0`, `ee9b0c9`, CI `f87cb5b` ; déta
   - `GET /incidents/{id}` écrit `viewed` au mieux (`services/views.py`) : au plus 1 ligne par utilisateur, incident et heure glissante ; jamais dans les métriques ;
   - métriques = une requête SQL sur `created` / `acknowledged` / `escalated` / `resolved` ; temps de réponse = première décision d'un utilisateur ;
   - lignes de journal datées en test : `apps/api/tests/journal_support.py` (triggers coupés, chaîne recalculée avec `activity_row_hash`) ;
-  - SSE : journal Redis plafonné par organisation (`clearsoc_queue.pubsub`, `notify` / `read` / `window`), et non plus pub/sub ; messages `{type, id}` avec identifiant public ; `reset` et `session.ended` ; types `ApiStreamEvent` / `ApiStreamControl` dans `types.ts` ;
+  - SSE : journal Redis plafonné par organisation (`clearsoc_queue.notifications`, `notify` / `read` / `window`), et non plus pub/sub ; messages `{type, id}` avec identifiant public ; `reset` et `session.ended` ; types `ApiStreamEvent` / `ApiStreamControl` dans `types.ts` ;
   - réglages `StreamSettings` (heartbeat 15 s, 5 connexions par utilisateur, 100 événements rejoués, 1 000 gardés) ;
   - l'incident porte `title` (rédigé, ≤ 80), `summary_json`, `reasoning`, `playbook_json` et `text_source` ; le titre brut est dans `alerts.title` et `incident_timeline.title` ;
   - `public_id` = `inc-{number}`. Ne jamais lire `incident.public_id` après un flush en async (colonne calculée, `MissingGreenlet`) ;

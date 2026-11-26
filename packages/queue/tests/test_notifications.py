@@ -12,7 +12,7 @@ import uuid
 import pytest
 import redis.asyncio as aioredis
 
-from clearsoc_queue.pubsub import (
+from clearsoc_queue.notifications import (
     DEFAULT_RETENTION,
     Notification,
     bounds,

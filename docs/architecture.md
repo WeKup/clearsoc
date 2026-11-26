@@ -155,7 +155,7 @@ flowchart LR
 |---|---|
 | `packages/shared/` | Briques communes sans base ni réseau : OCSF, empreintes, masquage, chiffrement, énumérations, régions AWS. |
 | `packages/db/` | Modèles SQLAlchemy, **migrations 0001 → 0014**, rôles SQL, `tenant_session`, vérification du journal. |
-| `packages/queue/` | Redis Streams (`streams.py`), journal de notifications (`pubsub.py`), rejeu (`replay.py`). |
+| `packages/queue/` | Redis Streams (`streams.py`), journal de notifications (`notifications.py`), rejeu (`replay.py`). |
 | `packages/connectors/` | `ingest()`, classe de base des connecteurs, GitHub, AWS, webhook, registre. |
 
 ### `scripts/`, `tests/`, `e2e/`, `docs/`
@@ -217,7 +217,7 @@ L'ordre ci-dessous est l'ordre **réel dans le temps** : l'Analyst crée l'incid
 | B6 | **Texte** | `_create` → `apps/agents/clearsoc_agents/llm/template.py` → `TemplateProvider.render` → `llm/templates/__init__.py` → `render_text` → `choose` → `llm/templates/exposed_secret.py` → `render` | Le gabarit `exposed_secret` s'applique car la règle principale est R-SECRET-EXPOSED. Il écrit le titre, le résumé, les raisons et le playbook. Si un gabarit échoue, repli sur `generic`, puis `minimal` : un incident se crée **toujours**. |
 | B7 | **Journal** | `analyst.py` → `_insert_activity` | Ligne `created` dans `incident_activity`. Un **trigger** SQL (`incident_activity_before_insert`, migration `0002_activity_journal.py`) ajoute le numéro de séquence et le hachage chaîné : chaque ligne contient le hachage de la précédente. |
 | B8 | Attaque pour la carte | `analyst.py` → `_record_attack` | Si l'événement a une IP publique et une gravité suffisante, une ligne `attacks` (point sur la carte). |
-| B9 | **Notification** | `analyst.py` → `_notify` → `packages/queue/clearsoc_queue/pubsub.py` → `notify` | Ajoute `{type: "incident.created", entity_id}` au journal Redis `notifications:<organisation>` (plafonné). Aucun contenu métier dedans. |
+| B9 | **Notification** | `analyst.py` → `_notify` → `packages/queue/clearsoc_queue/notifications.py` → `notify` | Ajoute `{type: "incident.created", entity_id}` au journal Redis `notifications:<organisation>` (plafonné). Aucun contenu métier dedans. |
 | B10 | **SSE** | `apps/api/clearsoc_api/routers/dashboard.py` → `stream` → `apps/api/clearsoc_api/services/sse.py` → `events` | Le navigateur est déjà connecté. `events` lit le journal Redis **de son organisation seulement** (la clé est construite à partir de l'organisation de la session), traduit l'identifiant en identifiant public (`inc-1000`) et envoie la trame. Max 5 connexions par utilisateur ; battement de cœur toutes les 15 s ; reprise par `Last-Event-ID`. |
 | B11 | **Front** | `apps/web/src/lib/realtime/live.tsx` → `RealtimeProvider` → `apps/web/src/lib/realtime/stream.ts` → `createStream` ; puis `useLive` | Le navigateur reçoit `{type, id}`, regroupe les messages (150 ms), puis **relit** par l'API (`apps/web/src/lib/api/loaders.ts`, via `api` de `browser.ts`). Les écrans `Dashboard.tsx`, `IncidentsPage.tsx`, `AttackMap.tsx` se mettent à jour. |
 

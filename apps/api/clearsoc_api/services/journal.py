@@ -21,7 +21,7 @@ from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clearsoc_db.models import IncidentActivity, OrganizationActivity
-from clearsoc_queue.pubsub import Notification, NotificationType
+from clearsoc_queue.notifications import Notification, NotificationType
 from clearsoc_shared.enums import ActivityAction, ActorType, OrganizationAction
 from clearsoc_shared.redact import find_secrets
 

@@ -23,7 +23,7 @@ from aws_support import findings
 from clearsoc_agents.analyst import AnalystAgent
 from clearsoc_agents.triage import TriageAgent
 from clearsoc_connectors import aws
-from clearsoc_queue.pubsub import read
+from clearsoc_queue.notifications import read
 from clearsoc_queue.streams import Delivery
 from clearsoc_shared.ocsf import OcsfEvent
 

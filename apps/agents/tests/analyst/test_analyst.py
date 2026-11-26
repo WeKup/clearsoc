@@ -38,7 +38,7 @@ from clearsoc_db.models import (
     IncidentTimelineEvent,
 )
 from clearsoc_db.tenancy import tenant_session
-from clearsoc_queue.pubsub import read
+from clearsoc_queue.notifications import read
 from clearsoc_queue.streams import (
     STREAM_ALERTS_CLASSIFIED,
     Delivery,

@@ -77,7 +77,7 @@ from clearsoc_db.models import (
 )
 from clearsoc_db.repositories.incidents import allocate_incident_number
 from clearsoc_db.tenancy import tenant_session
-from clearsoc_queue.pubsub import Notification, NotificationType, notify
+from clearsoc_queue.notifications import Notification, NotificationType, notify
 from clearsoc_queue.streams import (
     GROUP_ANALYST,
     STREAM_ALERTS_CLASSIFIED,

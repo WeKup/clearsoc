@@ -19,7 +19,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from clearsoc_db.tenancy import tenant_session
-from clearsoc_queue.pubsub import Notification, notify
+from clearsoc_queue.notifications import Notification, notify
 
 if TYPE_CHECKING:
     from ..app import ApiDeps
