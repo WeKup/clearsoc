@@ -1,3 +1,5 @@
+> **Document historique : passation du front avant le backend, dépassé.** L'API, l'authentification et la base existent désormais. Voir `docs/architecture.md`.
+
 # ClearSOC — Spécification front-end pour le backend
 
 Document de passation. Le **design et le front-end sont terminés** (`apps/web/`). Tout ce que l'on voit à l'écran

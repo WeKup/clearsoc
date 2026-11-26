@@ -1,7 +1,7 @@
 # ClearSOC — Phase 1 — Plan d'exécution
 
 > Produit par le prompt 1/3 (lecture et plan). Aucun code n'a été écrit.
-> Référence : `docs/phase1-spec.md` (voir I-1 : le fichier n'est pas à l'emplacement annoncé).
+> Référence : `docs/phase1/phase1-spec.md` (voir I-1 : le fichier a été déplacé depuis `docs/phase1-spec.md`).
 > Les décisions marquées **D-x** attendent ta réponse. Chacune a une recommandation : si tu réponds « OK pour toutes les recos », j'applique les recommandations et je les note dans `docs/phase1/decisions.md`.
 
 ---
@@ -108,7 +108,7 @@ clearsoc/
 │
 ├── e2e/                         Playwright : un parcours de bout en bout
 └── docs/
-    ├── phase1-spec.md           (à déplacer dans docs/phase1/, cf. I-1)
+    ├── phase1-spec.md           (déplacé dans docs/phase1/, cf. I-1)
     ├── connector-template.md
     └── phase1/ plan.md · decisions.md
 ```

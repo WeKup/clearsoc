@@ -133,7 +133,9 @@ uv sync                                   # installe tout le workspace dans .ven
 uv run pre-commit install                 # active les contrôles au commit (gitleaks, ruff, mypy, lockfile)
 
 uv run pytest                             # tous les tests (Docker doit tourner)
-uv run pytest -m "not docker"             # sans Docker
+uv run pytest -m "not docker and not timing and not live_github and not live_aws and not stack"  # sans Docker
+# Attention : -m REMPLACE le filtre par défaut (pyproject.toml : sans timing, live_*, stack). Pour garder
+# cette exclusion en retirant docker, il faut la répéter, comme ci-dessus.
 uv run pytest -m timing                   # mesures de temps (hors suite par défaut)
 uv run ruff check .
 uv run ruff format --check .
@@ -244,5 +246,27 @@ construisent six images et rejouent la démo, trop lourd à chaque push.
 
 ## Configuration
 
-Copier `config/config.env.example` en `config/config.env` (ignoré par git) et remplacer chaque `change-me`.
-Aucun secret n'est versionné : gitleaks bloque le commit sinon.
+Sous Docker, **seul le fichier `.env`** compte : `uv run python scripts/init_env.py` le génère (secrets
+aléatoires, jamais écrasé, jamais commité) et `compose.yml` fixe le reste. Aucun code ne lit
+`config/config.env`. Aucun secret n'est versionné : gitleaks bloque le commit sinon.
+
+`config/config.env.example` n'est qu'un **catalogue commenté des variables** (nom, rôle, valeur type) :
+à lire, pas à copier.
+
+### Variables pour `e2e/live` (développement rapide, sans Docker pour ClearSOC)
+
+`e2e/live` vise une API lancée à la main sur `:8000` et un front servi par Playwright sur `:3100`.
+Il faut un Postgres (`pgvector/pgvector:pg16`) et un Redis liés à 127.0.0.1, puis, dans le shell
+(PowerShell : `$env:NOM = "valeur"`) :
+
+| Étape | Variables |
+|---|---|
+| Migrations (`uv run python -m clearsoc_db.migrate`) | `DATABASE_ADMIN_URL` |
+| Activer les rôles (`uv run python -m clearsoc_db.roles`) | `DATABASE_ADMIN_URL`, `DB_API_PASSWORD`, `DB_AGENTS_PASSWORD`, `DB_MAINTENANCE_PASSWORD` (24 à 128 caractères parmi `A-Z a-z 0-9 _ -`) |
+| API (`uv run uvicorn clearsoc_api.app:create_app_from_env --factory --port 8000`) | `DATABASE_API_URL` (rôle `clearsoc_api`), `REDIS_URL`, `ENCRYPTION_KEY`, `JWT_SECRET` (≥ 32 octets), `APP_ORIGIN=http://localhost:3100`, `DEMO_MODE=1` |
+| Front (`npm run build` dans `apps/web`) | `API_INTERNAL_URL=http://127.0.0.1:8000` (figé **au build**) |
+| Tests (`npm run live` dans `e2e`) | `CLEARSOC_DEMO_PASSWORD` (écrans : sans lui ils sont ignorés), `CLEARSOC_DEMO_EMAIL` (défaut `demo@clearsoc.example`), `API_URL` (défaut `http://localhost:8000`), `SHOTS_DIR` (captures, facultatif) |
+
+Les écrans de `e2e/live/screens.spec.ts` supposent le scénario `night` déjà rejoué
+(`uv run python -m scripts.simulate night --anchor last-night --reset`, voir « Lancer la démo »).
+Les tests d'authentification créent leurs propres comptes.

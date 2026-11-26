@@ -4,7 +4,10 @@ Les tests marqués `docker` utilisent de vrais conteneurs (testcontainers) : la 
 les triggers et les Redis Streams ne se testent pas avec des mocks. Si Docker ne
 tourne pas, ces tests ÉCHOUENT avec un message clair au lieu d'être ignorés en
 silence : un test d'isolation sauté ne doit jamais passer pour un test réussi.
-Pour lancer le reste sans Docker : `uv run pytest -m "not docker"`.
+Pour lancer le reste sans Docker, il faut REPETER l'exclusion par défaut de `timing`, `live_*` et
+`stack` (un `-m` en ligne de commande remplace celui de `pyproject.toml`) :
+
+    uv run pytest -m "not docker and not timing and not live_github and not live_aws and not stack"
 """
 
 import asyncio

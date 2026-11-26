@@ -109,8 +109,9 @@ Cible : startups/PME tech ET grands comptes.
 - Texture : Raycast devs page (grid subtil en fond)
 
 ## Écrans du projet (dans l'ordre de build)
-Front terminé (écrans 1 à 8). En cours : Phase 1 backend
-(docs/phase1/ : spec, plan, décisions).
+Front terminé (écrans 1 à 8). Phase 1 backend terminée.
+Points d'entrée : docs/architecture.md (carte du projet) et
+docs/phase1/etat.md (état et décisions à retenir).
 1. Design system + composants atoms/molecules
 2. Sidebar + AppLayout + CommandPalette + Header
 3. Dashboard — widget "Pendant que tu dormais" + grille bento 
